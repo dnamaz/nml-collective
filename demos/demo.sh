@@ -30,9 +30,38 @@
 #   bash demos/demo.sh --llm-host=127.0.0.1 --llm-port=8080 \
 #                      --llm-path=/v1/chat/completions   (fully local LLM, no key)
 #   BROKER_HOST=192.168.1.10 bash demos/demo.sh   (remote broker)
+#   bash demos/demo.sh --llm-api-key=sk-or-v1-... \
+#                      --personality-file=demos/personality.txt
+#       (Apply a system prompt to the emissary's think stage — shapes the
+#        tone of the reasoning text users see in the dashboard.)
 
 set -e
 cd "$(dirname "$0")/.."
+
+# Git Bash / MSYS2 auto-translates Unix-style "/foo" args into Windows paths
+# (e.g. --llm-path=/v1/chat/completions becomes C:/Program Files/Git/v1/...
+# when handed to a native Windows binary). Disable that here so HTTP path
+# arguments survive intact. POSIX shells ignore this var.
+export MSYS_NO_PATHCONV=1
+export MSYS2_ARG_CONV_EXCL='*'
+
+# Pick a working Python for the per-phase JSON formatters. On Windows the
+# `python3` shim from Microsoft Store is the first thing in PATH but exits
+# non-zero with "Python was not found"; that crashes Phase 8's pipeline
+# under `set -e`. Prefer `python3` only if it's actually executable, else
+# fall back to `python`.
+PYTHON=""
+for _candidate in python3 python python.exe; do
+    if command -v "$_candidate" >/dev/null 2>&1 \
+        && "$_candidate" --version >/dev/null 2>&1; then
+        PYTHON="$_candidate"
+        break
+    fi
+done
+if [[ -z "$PYTHON" ]]; then
+    echo "WARN: no working python found — phase summaries will be skipped" >&2
+fi
+
 # shellcheck source=demos/_lib.sh
 source demos/_lib.sh
 trap nml_cleanup EXIT INT TERM
@@ -41,12 +70,23 @@ LLM_HOST="openrouter.ai"
 LLM_PORT="443"
 LLM_PATH="/api/v1/chat/completions"
 LLM_API_KEY=""
-LLM_MODEL="anthropic/claude-haiku-4-5-20251001"  # external stage (OpenRouter)
+LLM_MODEL="anthropic/claude-haiku-4.5"  # external stage (OpenRouter). Note:
+                                        # OpenRouter expects the short public ID
+                                        # (e.g. claude-haiku-4.5, no -20251001
+                                        # date suffix). If 400s, fall back to
+                                        # anthropic/claude-3.5-haiku.
 THINK_HOST=""                                      # local nml-think-v2-4bit
 THINK_PORT="8084"
 CODE_HOST=""                                       # local nml-v09-merged-6bit
 CODE_PORT="8085"
 LOG_FILE=""
+PERSONALITY=""                                     # inline emissary personality text
+PERSONALITY_FILE=""                                # or path to a file holding it
+DEBUG_TOOLS=0                                      # emissary --debug-tools flag
+EMISSARY_PATH=""                                   # override --llm-path for emissary only
+                                                   # (three-tier: local llama.cpp uses
+                                                   # /v1/chat/completions, not OpenRouter's
+                                                   # /api/v1/chat/completions)
 
 # mlx_lm.server exposes models by their full absolute path — compute at runtime
 _NML_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -81,6 +121,13 @@ while (( _i < ${#_args[@]} )); do
         --code-model)      _i=$(( _i+1 )); CODE_MODEL="${_args[$_i]}" ;;
         --log-file=*)      LOG_FILE="${_arg#*=}" ;;
         --log-file)        _i=$(( _i+1 )); LOG_FILE="${_args[$_i]}" ;;
+        --personality=*)       PERSONALITY="${_arg#*=}" ;;
+        --personality)         _i=$(( _i+1 )); PERSONALITY="${_args[$_i]}" ;;
+        --personality-file=*)  PERSONALITY_FILE="${_arg#*=}" ;;
+        --personality-file)    _i=$(( _i+1 )); PERSONALITY_FILE="${_args[$_i]}" ;;
+        --emissary-path=*)     EMISSARY_PATH="${_arg#*=}" ;;
+        --emissary-path)       _i=$(( _i+1 )); EMISSARY_PATH="${_args[$_i]}" ;;
+        --debug-tools)         DEBUG_TOOLS=1 ;;
     esac
     _i=$(( _i+1 ))
 done
@@ -102,17 +149,60 @@ _llm_args=()
 
 _infer_args=()
 [[ -n "$LLM_API_KEY" ]] && _infer_args+=(--llm-api-key "$LLM_API_KEY")
-[[ -n "$LLM_PATH"    ]] && _infer_args+=(--llm-path "$LLM_PATH")
-[[ -n "$THINK_HOST"  ]] && _infer_args+=(--think-host "$THINK_HOST")
-[[ -n "$THINK_PORT"  ]] && _infer_args+=(--think-port "$THINK_PORT")
-[[ -n "$THINK_MODEL" ]] && _infer_args+=(--think-model "$THINK_MODEL")
-[[ -n "$CODE_HOST"   ]] && _infer_args+=(--code-host "$CODE_HOST")
-[[ -n "$CODE_PORT"   ]] && _infer_args+=(--code-port "$CODE_PORT")
-[[ -n "$CODE_MODEL"  ]] && _infer_args+=(--code-model "$CODE_MODEL")
-# Emissary /infer uses the same OpenRouter host as the code model when no
-# separate code host is set
-if [[ -z "$CODE_HOST" && -n "$LLM_HOST" ]]; then
+# Emissary uses one --llm-path for both think and code stages; if EMISSARY_PATH
+# is set (typically for 3-tier with local llama.cpp on /v1/chat/completions)
+# it overrides LLM_PATH here — oracle/architect keep using LLM_PATH separately.
+if [[ -n "$EMISSARY_PATH" ]]; then
+    _infer_args+=(--llm-path "$EMISSARY_PATH")
+elif [[ -n "$LLM_PATH" ]]; then
+    _infer_args+=(--llm-path "$LLM_PATH")
+fi
+
+# Emissary /infer: resolve think and code stages as pairs. Each stage can
+# point at either an explicitly-configured local model OR fall back to the
+# external LLM (LLM_HOST) — both host *and* model must stay consistent, or
+# we'd POST an OpenRouter-style model name to a local server (or vice versa).
+if [[ -n "$THINK_HOST" ]]; then
+    _infer_args+=(--think-host "$THINK_HOST")
+    [[ -n "$THINK_PORT"  ]] && _infer_args+=(--think-port "$THINK_PORT")
+    [[ -n "$THINK_MODEL" ]] && _infer_args+=(--think-model "$THINK_MODEL")
+elif [[ -n "$LLM_HOST" ]]; then
+    _infer_args+=(--think-host "$LLM_HOST" --think-port "${LLM_PORT:-443}")
+    [[ -n "$LLM_MODEL" ]] && _infer_args+=(--think-model "$LLM_MODEL")
+fi
+
+if [[ -n "$CODE_HOST" ]]; then
+    _infer_args+=(--code-host "$CODE_HOST")
+    [[ -n "$CODE_PORT"  ]] && _infer_args+=(--code-port "$CODE_PORT")
+    [[ -n "$CODE_MODEL" ]] && _infer_args+=(--code-model "$CODE_MODEL")
+elif [[ -n "$LLM_HOST" ]]; then
     _infer_args+=(--code-host "$LLM_HOST" --code-port "${LLM_PORT:-443}")
+    [[ -n "$LLM_MODEL" ]] && _infer_args+=(--code-model "$LLM_MODEL")
+fi
+# Operator-configurable emissary personality (shapes reasoning tone). File
+# takes precedence over inline when both are given — same precedence the
+# emissary applies internally if both flags reach it. */
+if [[ -n "$PERSONALITY_FILE" ]]; then
+    if [[ -f "$PERSONALITY_FILE" ]]; then
+        _infer_args+=(--personality-file "$PERSONALITY_FILE")
+    else
+        echo "WARN: --personality-file not found: $PERSONALITY_FILE" >&2
+    fi
+elif [[ -n "$PERSONALITY" ]]; then
+    _infer_args+=(--personality "$PERSONALITY")
+fi
+[[ "$DEBUG_TOOLS" == "1" ]] && _infer_args+=(--debug-tools)
+
+# Route the emissary's classifier + chat fallback + rewrite through the
+# external LLM (LLM_HOST / LLM_PATH / LLM_MODEL — typically OpenRouter
+# Haiku) — local NML-specialized models like nml-think-v2 misclassify
+# tools and produce gibberish on small-talk. Falls back automatically if
+# LLM_HOST isn't set, so non-three-tier setups are unchanged.
+if [[ -n "$LLM_HOST" ]]; then
+    _infer_args+=(--router-host "$LLM_HOST")
+    [[ -n "$LLM_PORT"  ]] && _infer_args+=(--router-port  "$LLM_PORT")
+    [[ -n "$LLM_PATH"  ]] && _infer_args+=(--router-path  "$LLM_PATH")
+    [[ -n "$LLM_MODEL" ]] && _infer_args+=(--router-model "$LLM_MODEL")
 fi
 
 echo "═══════════════════════════════════════════════════════"
@@ -123,6 +213,11 @@ echo "  External: ${LLM_HOST}:${LLM_PORT}  model=${LLM_MODEL}"
 [[ -n "$CODE_HOST"   ]] && echo "  Code:     ${CODE_HOST}:${CODE_PORT}   model=${CODE_MODEL}"
 [[ -n "$LLM_API_KEY" ]] && echo "  Auth:     OpenRouter key set"
 [[ -n "$LOG_FILE"    ]] && echo "  Log:      $LOG_FILE"
+if [[ -n "$PERSONALITY_FILE" ]]; then
+    echo "  Emissary personality: $PERSONALITY_FILE"
+elif [[ -n "$PERSONALITY" ]]; then
+    echo "  Emissary personality: (inline, ${#PERSONALITY} chars)"
+fi
 echo ""
 
 nml_check_build
@@ -182,6 +277,14 @@ sleep 3
 # ── Mesh status ───────────────────────────────────────────
 nml_check_mesh 9001 9010 9020 9005 8080
 
+# Phases 4-8 are demonstrative tests (ingest sample data, generate a program,
+# show the consensus pipeline, dump pool stats). They aren't required for
+# the running mesh — workers/oracle/emissary are already up. Relax set -e
+# so one phase's failure (architect template miss, python pipe error, etc.)
+# doesn't tear down a working collective. We re-enable set -e before the
+# main `wait` so the EXIT trap still does cleanup on Ctrl+C.
+set +e
+
 # ── Phase 4: Data ingestion (Custodian) ───────────────────
 echo ""
 echo "━━━ Phase 4: Ingest transaction data via Custodian ━━━"
@@ -224,7 +327,7 @@ echo "━━━ Phase 5: Architect generates and broadcasts program ━━━"
 BUILD=$(curl -s --max-time 60 -X POST http://localhost:9005/generate \
     -H "Content-Type: application/json" \
     -d '{"spec": "fraud detection on credit card transactions"}' 2>/dev/null)
-echo "$BUILD" | python3 -c "
+echo "$BUILD" | ${PYTHON:-python} -c "
 import sys, json
 d = json.load(sys.stdin)
 if not d.get('ok'):
@@ -254,7 +357,7 @@ sleep 7
 echo ""
 echo "━━━ Phase 7: Oracle consensus assessment ━━━"
 curl -s http://localhost:9020/assessments 2>/dev/null \
-    | python3 -c "
+    | ${PYTHON:-python} -c "
 import sys, json
 data = json.load(sys.stdin)
 entries = data if isinstance(data, list) else data.get('assessments', [])
@@ -271,7 +374,7 @@ for a in entries:
 echo ""
 echo "━━━ Per-agent confidence weights ━━━"
 curl -s http://localhost:9020/agents 2>/dev/null \
-    | python3 -c "
+    | ${PYTHON:-python} -c "
 import sys, json
 data = json.load(sys.stdin)
 for a in data if isinstance(data, list) else data.get('agents', []):
@@ -283,7 +386,7 @@ for a in data if isinstance(data, list) else data.get('agents', []):
 echo ""
 echo "━━━ Phase 8: Data pool (served to workers) ━━━"
 curl -s http://localhost:9010/pool 2>/dev/null \
-    | python3 -c "
+    | ${PYTHON:-python} -c "
 import sys, json
 data = json.load(sys.stdin)
 for it in (data if isinstance(data,list) else data.get('pool',[])):
@@ -319,4 +422,7 @@ echo ""
 echo "  Press Ctrl+C to stop."
 echo "═══════════════════════════════════════════════════════"
 
+# Restore strict mode for the wait loop — any unexpected error from this
+# point is genuinely worth aborting on (and the EXIT trap will clean up).
+set -e
 wait

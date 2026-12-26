@@ -2,7 +2,7 @@
 
 ## Role
 
-The Custodian is the collective's data engineer. It sits between the outside world and the rest of the mesh: raw data (JSON arrays, CSV) is posted to its `/ingest` endpoint, transformed into NebulaDisk float32 tensors, and submitted to the Sentient for quarantine approval. Once approved, the Custodian serves the binary objects directly to Workers over HTTP.
+The Custodian is the collective's data engineer. It sits between the outside world and the rest of the mesh: raw data (JSON arrays, CSV, or raw-byte streams) is posted to its ingestion endpoints, transformed into typed NebulaDisk tensors (`float32`, `float64`, or `uint8`), and submitted to the Sentient for quarantine approval. Once approved, the Custodian serves the binary objects directly to Workers over HTTP.
 
 The Custodian does not execute NML programs, sign anything, or vote on consensus. Its job is to produce clean, addressable, approved tensor objects and keep them available to the rest of the mesh.
 
@@ -23,14 +23,29 @@ It was added to the original seven roles to relieve the Sentient of raw-data han
 
 ### 1. Ingestion and Transformation
 
-Raw data arrives via `POST /ingest`. The Custodian:
+The Custodian accepts data via three paths, all writing into the same NebulaDisk object store:
 
-1. Parses the payload as JSON float array or CSV rows (`format` field selects the parser)
-2. Flattens everything to a single `float32` buffer
-3. If the buffer is ≤ `SHARD_FLOAT_COUNT` (8192 floats), stores it as a single NebulaDisk object
-4. Otherwise splits into shards of 8192 floats each, stores each shard, and builds a **manifest** JSON object listing the shard hashes
+**1a. Text ingest** — `POST /ingest` with a JSON body carrying `{name, format, dtype, features, data}`:
 
-Manifests carry up to `MANIFEST_MAX_SHARDS` (1024) shards, so a single dataset can hold up to ~8M floats.
+1. Parses `data` as JSON numeric array or CSV rows (`format` selects the parser)
+2. Converts the parsed values into the declared `dtype` (`f32`, `f64`, or `u8`; validates u8 range)
+3. If `features > 1`, records shape `[rows, features]` in the object header (else 1-D)
+4. If element count ≤ `SHARD_FLOAT_COUNT` (8192), stores as a single NebulaDisk object
+5. Otherwise splits into shards and builds a **manifest** JSON listing the shard hashes
+
+Text ingest is capped at a 4 MiB request body; f64 values carry float32-limited precision because parsing goes through `strtof`. For larger datasets or full-precision f64, use chunked ingest.
+
+**1b. Chunked ingest** — a three-endpoint state machine:
+
+- `POST /ingest/begin` → allocates a session (up to `MAX_INGEST_SESSIONS` = 16 concurrent), returns a 16-hex session id and shard size
+- `POST /ingest/chunk?session=&seq=` → appends raw dtype-sized bytes; length must be a multiple of `elem_size`; `seq` must match the session's `next_seq` (strict ordering)
+- `POST /ingest/commit?session=` → flushes the trailing partial shard, builds a manifest, submits it to the Sentient
+
+Sessions live only in memory; a Custodian restart abandons in-flight uploads. Sessions time out after `INGEST_SESSION_TTL_S` (600 s). Mid-chunk failures invalidate the session so retries cannot double-ingest.
+
+**1c. Compose from hashes** — `POST /ingest/manifest` with `{name, shards:[...], features}`. Builds a new manifest referencing existing leaf objects (no raw data); all referenced hashes must exist, share a dtype, and share a uniform shard size (last may be smaller). Submitted to the Sentient as its own approvable unit.
+
+Manifests carry up to `MANIFEST_MAX_SHARDS` (1024) shards, so a single dataset can hold up to ~8M elements.
 
 ### 2. Quarantine Submission
 
@@ -47,10 +62,11 @@ The Custodian subscribes to two MQTT topics published by the Sentient:
 
 Workers fetch data over HTTP from the Custodian:
 
-- `GET /objects/<hash>` — full NebulaDisk `.obj` file (binary)
-- `GET /objects/<hash>?offset=N&count=M` — raw `float32` slice of the content payload, for workers that only need part of a sharded dataset
+- `GET /objects/<hash>` — full NebulaDisk `.obj` file (binary). Streamed in 64 KB windows off disk, so per-request memory is bounded regardless of object size.
+- `GET /objects/<hash>?offset=N&count=M` — typed slice of the content payload. `offset`/`count` are in **elements of the stored dtype** (floats for f32, doubles for f64, bytes for u8). If `<hash>` is a manifest, the Custodian transparently joins across the shards covering `[offset, offset+count)` and returns one concatenated buffer.
+- `GET /objects/<hash>/info` — metadata-only JSON: `hash`, `is_manifest`, `dtype`, `shape`, `total_elements`, `content_bytes`/`shard_count`, `status`. Available for every object regardless of approval status (no content leak); Workers poll it to pivot from `pending` to `approved` without scanning `/pool`.
 
-Only approved objects are served; pending or rejected hashes return `403`. Each successful read increments a `served_count` persisted alongside the object.
+Only approved objects are served on the data endpoints; pending/rejected/shard hashes return `403`. `/info` serves unconditionally. Each successful data read increments a `served_count` persisted alongside the object.
 
 ### 5. Staleness Monitoring
 
@@ -64,9 +80,14 @@ Each object has a sidecar `.meta` file (`objects/<aa>/<hash>.meta`) storing fiel
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/ingest` | POST | Accept raw JSON/CSV data, transform, submit to Sentient |
-| `/objects/<hash>` | GET | Serve full NebulaDisk object (approved only) |
-| `/objects/<hash>?offset=&count=` | GET | Serve raw `float32` slice |
+| `/ingest` | POST | Accept JSON/CSV data with optional `dtype`+`features`, transform, submit to Sentient |
+| `/ingest/begin` | POST | Open a chunked-ingest session, return id + shard size |
+| `/ingest/chunk` | POST | Append raw dtype-sized bytes (query: `session`, `seq`) |
+| `/ingest/commit` | POST | Flush trailing shard, build manifest, submit to Sentient (query: `session`) |
+| `/ingest/manifest` | POST | Compose a new manifest from existing leaf hashes |
+| `/objects/<hash>` | GET | Serve full NebulaDisk object (streamed, approved only) |
+| `/objects/<hash>?offset=&count=` | GET | Typed slice; manifest-aware (joins across shards) |
+| `/objects/<hash>/info` | GET | Metadata (dtype, shape, status); serves pending objects too |
 | `/objects/<hash>` | DELETE | Remove object and cascade-delete manifest shards |
 | `/pool` | GET | List all tracked items (excludes internal shards) |
 | `/approve` | POST | Manual approval (admin/testing) |
@@ -112,7 +133,7 @@ The Custodian never signs, never votes, never rewrites the Sentient's decision.
 
 ## Relationship with Workers
 
-Workers receive only the hash and the Custodian's `host:port` (carried in `nml/data/ready`). They fetch the object over HTTP, load the `float32` slice into their local memory, and execute programs against it. The range-fetch mode (`?offset=&count=`) lets a Worker pull only the portion of a sharded dataset it needs.
+Workers receive only the hash and the Custodian's `host:port` (carried in `nml/data/ready`). They fetch the object over HTTP, load the typed slice into their local memory, and execute programs against it. The range-fetch mode (`?offset=&count=`) lets a Worker pull only the portion of a dataset it needs; for manifests the join happens server-side so the Worker doesn't have to walk shard boundaries.
 
 ## Starting a Custodian
 
@@ -129,16 +150,19 @@ Workers receive only the hash and the Custodian's `host:port` (carried in `nml/d
 ## Implementation Notes (C99)
 
 - Registry is a fixed-size array of 256 items; when full, the first rejected slot is evicted
-- Max single-request body is 4 MiB; max dataset is `MANIFEST_MAX_SHARDS × SHARD_FLOAT_COUNT` floats (~8M)
+- Max single-request body is 4 MiB (applies to `/ingest` body and each `/ingest/chunk` body); max dataset is `MANIFEST_MAX_SHARDS × SHARD_FLOAT_COUNT` elements (~8M)
 - HTTP server is single-threaded with a 10 s client timeout so a slow client cannot stall the MQTT loop
 - Manifest detection is done by probing the first 18 bytes of the stored object for `{"type":"manifest"`
 - Shard storage bypasses quarantine by design — only the manifest is an approvable unit
+- Chunked-ingest sessions are in-memory (up to 16 concurrent) with a 600 s idle TTL; a restart abandons in-flight uploads
+- Full-object GET is streamed off disk in 64 KB windows so per-request memory stays bounded regardless of object size
+- The range-GET path assumes a uniform-stride manifest (all shards same size, last may be smaller); `/ingest/manifest` enforces this constraint on composition
 
 ## Gaps / TODO
 
-- [ ] No `ROLE_CUSTODIAN.md` had existed before this document; the role was undocumented
 - [ ] Sentient submission is HTTP-only; other agents mostly use MQTT — consider aligning
-- [ ] No introspection endpoint for shard structure (`GET /manifests/<hash>`)
-- [ ] No authentication on `/ingest` or `/approve`
+- [ ] No authentication on `/ingest*` or `/approve`
 - [ ] Registry restore is Unix-only (Windows restarts empty and relies on re-ingestion)
 - [ ] `/approve` admin endpoint bypasses Sentient entirely — useful for testing, risky in production
+- [ ] Text `/ingest` with `dtype:"f64"` carries float32-limited precision (parser uses `strtof`); raw-byte chunked ingest is the full-precision path
+- [ ] Non-uniform shard sizes in `/ingest/manifest` are rejected; lifting this needs a `shard_sizes[]` field and a range-GET rewrite

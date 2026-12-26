@@ -135,6 +135,50 @@ static char g_code_model[128]       = "openai/gpt-4o-mini";
 static char g_llm_path[256]         = "/api/v1/chat/completions";
 static char g_llm_api_key[256]      = {0};
 
+/* Operator-configurable system prompt applied to the think stage so the
+ * reasoning text users see in the dashboard matches a desired tone/voice.
+ * Empty by default — llm_call sends NULL and the model uses its own default
+ * persona. Deliberately not applied to the code stage: that stage's existing
+ * system prompt asks the model to output NML-only with no prose, and mixing
+ * a personality there risks wrapping the spec in framing text and breaking
+ * the architect's downstream parser. */
+static char g_personality[1024]     = {0};
+
+/* General-purpose "router" LLM — used for the tool classifier, chat
+ * fallback, and oracle-answer rewrite. Distinct from think/code (which
+ * are NML-specialized). When unset, classifier/chat fall back to the
+ * think host so existing single-tier setups keep working. */
+static char g_router_host[128]      = {0};
+static uint16_t g_router_port       = 443;
+static char g_router_path[256]      = "/api/v1/chat/completions";
+static char g_router_model[128]     = {0};
+
+/* Resolve the router host: explicit --router-host wins; else fall back
+ * to think. Returns NULL-equivalent ("") if neither is configured. */
+static const char *router_host_resolved(void)
+{
+    return g_router_host[0] ? g_router_host : g_think_host;
+}
+static uint16_t router_port_resolved(void)
+{
+    return g_router_host[0] ? g_router_port : g_think_port;
+}
+static const char *router_path_resolved(void)
+{
+    return g_router_host[0] ? g_router_path : g_llm_path;
+}
+static const char *router_model_resolved(void)
+{
+    if (g_router_host[0])
+        return g_router_model[0] ? g_router_model : g_code_model;
+    return g_think_model[0] ? g_think_model : g_code_model;
+}
+
+/* When set via --debug-tools, the /infer handler logs the tool-selection
+ * LLM's raw response + parsed tool name + fallback chat results. Leave off
+ * in production — logs can include user prompts. */
+static int g_debug_tools = 0;
+
 /* ── Rate limiting ───────────────────────────────────────────────────── */
 
 /* Returns 1 if the IP is allowed, 0 if rate-limited. */
@@ -243,6 +287,59 @@ static int internal_http(const char *host, uint16_t port,
 
 /* ── LLM call helper ─────────────────────────────────────────────────── */
 
+static void json_escape(const char *in, char *out, size_t out_sz);
+
+/*
+ * Wall-clock milliseconds (monotonic). Used to time individual /infer
+ * stages so the dashboard can render a per-request trace timeline.
+ */
+static long emissary_now_ms(void)
+{
+#ifdef COMPAT_WINDOWS
+    return (long)GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+#endif
+}
+
+/*
+ * Append one step record to a JSON array string-in-progress. Each step is
+ * {"agent","stage","ms","detail","raw"}; raw is truncated to fit. Used by
+ * /infer to surface the per-request pipeline trace to the dashboard.
+ *
+ * Returns 1 on success, 0 if the buffer was full (record dropped).
+ */
+static int steps_append(char *buf, int *pos, size_t buf_sz, int *count,
+                        const char *agent, const char *stage,
+                        long ms, const char *detail, const char *raw)
+{
+    char det_esc[256];
+    char raw_esc[3072];
+    json_escape(detail ? detail : "", det_esc, sizeof(det_esc));
+    /* Cap raw text — full LLM responses can be 2KB+ each, with 5+ steps
+     * we'd blow past the response buffer. Truncate before escaping so
+     * the escaped form stays bounded. */
+    if (raw && strlen(raw) > 1024) {
+        char tmp[1029];
+        memcpy(tmp, raw, 1024);
+        memcpy(tmp + 1024, "...", 4);
+        json_escape(tmp, raw_esc, sizeof(raw_esc));
+    } else {
+        json_escape(raw ? raw : "", raw_esc, sizeof(raw_esc));
+    }
+    int n = snprintf(buf + *pos, buf_sz - (size_t)*pos,
+        "%s{\"agent\":\"%s\",\"stage\":\"%s\",\"ms\":%ld,"
+         "\"detail\":\"%s\",\"raw\":\"%s\"}",
+        *count > 0 ? "," : "",
+        agent, stage, ms, det_esc, raw_esc);
+    if (n <= 0 || *pos + n >= (int)buf_sz) return 0;
+    *pos += n;
+    (*count)++;
+    return 1;
+}
+
 static void json_escape(const char *in, char *out, size_t out_sz)
 {
     size_t j = 0;
@@ -259,15 +356,46 @@ static void json_escape(const char *in, char *out, size_t out_sz)
 }
 
 /*
+ * Strip <think>...</think> blocks emitted by reasoning models (Qwen3-think,
+ * deepseek-r1, etc.). The chain-of-thought is internal scaffolding that
+ * shouldn't reach end users. Edits the buffer in place; preserves any text
+ * before, between, or after the tags. Untagged input is unchanged.
+ */
+static void strip_think_tags(char *buf)
+{
+    if (!buf) return;
+    char *src = buf;
+    char *dst = buf;
+    while (*src) {
+        if (*src == '<' && strncmp(src, "<think>", 7) == 0) {
+            const char *end = strstr(src + 7, "</think>");
+            if (end) {
+                src = (char *)end + 8;
+                /* Eat one leading newline left behind by the model so the
+                 * surfaced reply doesn't start with a blank line. */
+                if (*src == '\n') src++;
+                continue;
+            }
+        }
+        *dst++ = *src++;
+    }
+    *dst = '\0';
+}
+
+/*
  * POST to an OpenAI-compatible endpoint via curl (handles HTTPS + auth).
- * system_msg may be NULL.  Extracts first "content" value into out_buf.
+ * `model` is the model name to put in the JSON body — must match the host:
+ * router → "anthropic/claude-haiku-...", local llama.cpp → any string,
+ * etc. system_msg may be NULL. Extracts first "content" value into out_buf.
  * Returns chars written, or -1 on failure.
  */
 static int llm_call(const char *host, uint16_t port, const char *path,
+                    const char *model,
                     const char *system_msg, const char *user_msg,
                     char *out_buf, size_t out_sz)
 {
     if (!host || host[0] == '\0') return -1;
+    if (!model) model = "default";
 
     char esc_sys[1024] = {0}, esc_usr[2048];
     if (system_msg) json_escape(system_msg, esc_sys, sizeof(esc_sys));
@@ -282,20 +410,47 @@ static int llm_call(const char *host, uint16_t port, const char *path,
                "{\"role\":\"user\",\"content\":\"%s\"}"
              "],"
              "\"max_tokens\":512}",
-            g_code_model, esc_sys, esc_usr);
+            model, esc_sys, esc_usr);
     } else {
         snprintf(body, sizeof(body),
             "{\"model\":\"%s\","
              "\"messages\":[{\"role\":\"user\",\"content\":\"%s\"}],"
              "\"max_tokens\":512}",
-            g_code_model, esc_usr);
+            model, esc_usr);
     }
 
-    char tmppath[64] = "/tmp/nml_llm_XXXXXX";
+    /* Write the POST body to a temp file so it doesn't have to be inlined
+     * into the shell command (would be quoted/escaped hell for JSON). On
+     * Windows, mkstemp's "/tmp/..." template produces a path that native
+     * curl.exe can't resolve (MSYS maps /tmp → C:\msys64\tmp but curl
+     * doesn't know), so pull the temp dir from the environment instead. */
+    char tmppath[320];
+#ifdef COMPAT_WINDOWS
+    /* GetTempPathA always returns a real Windows path (with trailing
+     * backslash) — getenv("TEMP") inside an MSYS-launched binary can
+     * return the POSIX-namespace "/tmp" which Windows curl can't resolve. */
+    char tmpdir[260];
+    DWORD tdr = GetTempPathA((DWORD)sizeof(tmpdir), tmpdir);
+    if (tdr == 0 || tdr > sizeof(tmpdir))
+        snprintf(tmpdir, sizeof(tmpdir), "C:\\Windows\\Temp\\");
+    {
+        static unsigned g_tmp_ctr = 0;
+        g_tmp_ctr++;
+        snprintf(tmppath, sizeof(tmppath),
+                 "%snml_llm_%u_%u.tmp",
+                 tmpdir, (unsigned)getpid(), g_tmp_ctr);
+    }
+    FILE *tmpf = fopen(tmppath, "wb");
+    if (!tmpf) return -1;
+    fwrite(body, 1, strlen(body), tmpf);
+    fclose(tmpf);
+#else
+    snprintf(tmppath, sizeof(tmppath), "/tmp/nml_llm_XXXXXX");
     int tmpfd = mkstemp(tmppath);
     if (tmpfd < 0) return -1;
     write(tmpfd, body, strlen(body));
     close(tmpfd);
+#endif
 
     const char *scheme = (port == 443) ? "https" : "http";
     char port_part[16] = "";
@@ -303,24 +458,44 @@ static int llm_call(const char *host, uint16_t port, const char *path,
           (port == 80  && strcmp(scheme, "http")  == 0)))
         snprintf(port_part, sizeof(port_part), ":%u", port);
 
-    char cmd[1024];
+    /* cmd.exe treats single quotes as literal characters (unlike sh), so use
+     * double quotes for args — those work on both shells for the simple
+     * strings we pass. Stderr goes to the platform-native null device, or
+     * straight through when --debug-tools is on so we can see curl errors. */
+#ifdef COMPAT_WINDOWS
+    const char *null_redir = g_debug_tools ? "" : "2>nul";
+#else
+    const char *null_redir = g_debug_tools ? "" : "2>/dev/null";
+#endif
+
+    char cmd[2048];
     if (g_llm_api_key[0]) {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'Authorization: Bearer %s' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, g_llm_api_key, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"Authorization: Bearer %s\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path,
+            g_llm_api_key, tmppath, null_redir);
     } else {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path,
+            tmppath, null_redir);
+    }
+
+    if (g_debug_tools) {
+        fprintf(stderr, "[emissary/debug] llm_call cmd: %s\n", cmd);
     }
 
     FILE *fp = popen(cmd, "r");
-    if (!fp) { unlink(tmppath); return -1; }
+    if (!fp) {
+        if (g_debug_tools)
+            fprintf(stderr, "[emissary/debug] llm_call popen FAILED\n");
+        unlink(tmppath); return -1;
+    }
 
     char resp[HTTP_BUF_SZ];
     size_t total = 0, n;
@@ -330,19 +505,49 @@ static int llm_call(const char *host, uint16_t port, const char *path,
     pclose(fp);
     unlink(tmppath);
 
+    if (g_debug_tools) {
+        fprintf(stderr, "[emissary/debug] llm_call resp_bytes=%zu first300=\"%.300s\"\n",
+                total, resp);
+    }
+
     if (total == 0) return -1;
 
     char *p = strstr(resp, "\"content\":");
-    if (!p) return -1;
+    if (!p) {
+        if (g_debug_tools)
+            fprintf(stderr, "[emissary/debug] llm_call no \"content\": in response\n");
+        return -1;
+    }
     p += 10;
     while (*p == ' ') p++;
-    if (*p != '"') return -1;
+    if (*p != '"') {
+        if (g_debug_tools)
+            fprintf(stderr, "[emissary/debug] llm_call \"content\":-not-string (got '%c')\n", *p);
+        return -1;
+    }
     p++;
 
+    /* Decode JSON string escapes — \n, \t, etc. need to become their real
+     * characters, not the literal letter. The previous "drop backslash and
+     * keep next char" logic worked for \" and \\ by accident but mangled
+     * \n into a plain "n", so newlines from the LLM rendered as literal n. */
     int i = 0;
     while (*p && *p != '"' && i < (int)out_sz - 1) {
-        if (*p == '\\' && *(p + 1)) p++;
-        out_buf[i++] = *p++;
+        if (*p == '\\' && *(p + 1)) {
+            p++;
+            switch (*p) {
+                case 'n':  out_buf[i++] = '\n'; break;
+                case 'r':  out_buf[i++] = '\r'; break;
+                case 't':  out_buf[i++] = '\t'; break;
+                case '"':  out_buf[i++] = '"';  break;
+                case '\\': out_buf[i++] = '\\'; break;
+                case '/':  out_buf[i++] = '/';  break;
+                default:   out_buf[i++] = *p;   break;  /* unknown — keep as-is */
+            }
+            p++;
+        } else {
+            out_buf[i++] = *p++;
+        }
     }
     out_buf[i] = '\0';
     return i;
@@ -598,6 +803,104 @@ static int check_auth(const char *req)
     return strstr(req, needle) != NULL ? 1 : 0;
 }
 
+/* ── Tool registry ────────────────────────────────────────────────────
+ *
+ * The /infer endpoint uses an LLM as a tool-selector: the classifier emits
+ * {"tool":"<name>","args":{...}} and the dispatcher looks the name up in
+ * g_tools[] and calls the handler. Each handler reads its args out of the
+ * JSON string, executes the real operation (HTTP call, MQTT publish), and
+ * writes a human-facing result string. Returns 0 on success, -1 on failure
+ * (which triggers fallback to a direct LLM chat answer).
+ *
+ * Adding a new tool = append one row here + a handler. The tool-select
+ * prompt is built automatically from the `desc` fields.
+ */
+typedef int (*tool_fn)(const char *args_json, char *out, size_t sz);
+
+static int tool_oracle_ask(const char *args_json, char *out, size_t sz)
+{
+    char question[512] = {0};
+    if (json_str(args_json, "question", question, sizeof(question)) <= 0)
+        return -1;
+
+    char ask_body[640];
+    snprintf(ask_body, sizeof(ask_body),
+        "{\"question\":\"%.400s\"}", question);
+    char ask_resp[2048] = {0};
+    int ar = internal_http(g_oracle_host, g_oracle_port,
+                           "POST", "/ask", ask_body,
+                           ask_resp, sizeof(ask_resp));
+    if (ar <= 0) return -1;
+
+    char *a = strstr(ask_resp, "\"answer\":");
+    if (!a) return -1;
+    a += 9;
+    while (*a == ' ' || *a == '"') a++;
+    int j = 0;
+    while (*a && *a != '"' && j < (int)sz - 1) {
+        if (*a == '\\' && *(a + 1)) {
+            a++;
+            switch (*a) {
+                case 'n':  out[j++] = '\n'; break;
+                case 'r':  out[j++] = '\r'; break;
+                case 't':  out[j++] = '\t'; break;
+                case '"':  out[j++] = '"';  break;
+                case '\\': out[j++] = '\\'; break;
+                case '/':  out[j++] = '/';  break;
+                default:   out[j++] = *a;   break;
+            }
+            a++;
+        } else {
+            out[j++] = *a++;
+        }
+    }
+    out[j] = '\0';
+    /* Oracle may use a thinking model upstream; scrub before returning. */
+    strip_think_tags(out);
+    return (out[0] != '\0') ? 0 : -1;
+}
+
+static int tool_architect_queue(const char *args_json, char *out, size_t sz)
+{
+    char spec[512] = {0};
+    if (json_str(args_json, "spec", spec, sizeof(spec)) <= 0)
+        return -1;
+
+    char spec_json[640];
+    snprintf(spec_json, sizeof(spec_json),
+        "{\"source\":\"emissary-tool\",\"spec\":\"%.400s\"}", spec);
+    uint8_t pkt[NML_MAX_PROGRAM_LEN + 64];
+    int pkt_len = msg_encode(pkt, sizeof(pkt), MSG_SPEC,
+                             g_agent_name, g_http_port, spec_json);
+    if (pkt_len <= 0) return -1;
+    mqtt_transport_publish(&g_mqtt, MSG_SPEC, pkt, (size_t)pkt_len);
+
+    snprintf(out, sz, "Queued spec with architect: %.200s", spec);
+    return 0;
+}
+
+static const struct Tool {
+    const char *name;
+    const char *desc;     /* shown to the LLM inside the tool-select prompt */
+    const char *action;   /* label emitted in the HTTP response */
+    tool_fn     handler;  /* NULL means the dispatcher handles it directly */
+} g_tools[] = {
+    { "oracle_ask",
+      "ask the collective's oracle about agent state, health, or assessments. "
+      "Args: {\"question\": \"<text>\"}",
+      "oracle", tool_oracle_ask },
+    { "architect_queue",
+      "queue a new NML program spec with the architect for compilation. "
+      "Args: {\"spec\": \"<1-2 sentence spec>\"}",
+      "architect", tool_architect_queue },
+    { "answer",
+      "reply directly to the user without calling another agent. "
+      "Use this for greetings, clarifications, or off-topic prompts. "
+      "No args needed.",
+      "chat", NULL },  /* dispatcher handles: direct LLM call with personality */
+};
+#define NUM_TOOLS ((int)(sizeof(g_tools) / sizeof(g_tools[0])))
+
 /* ── Route handlers ──────────────────────────────────────────────────── */
 
 static void handle_http(compat_socket_t cfd, const char *client_ip)
@@ -827,8 +1130,15 @@ static void handle_http(compat_socket_t cfd, const char *client_ip)
 
     /*
      * POST /infer  body: {"prompt":"..."}
-     * Two-stage pipeline: Think model reasons, Code model generates NML spec.
-     * Publishes result as MSG_SPEC for Architect, returns reasoning + spec.
+     *
+     * Boundary-agent pipeline. An LLM picks a tool from g_tools[]; the
+     * dispatcher executes it. If the tool's result is user-facing text
+     * and a personality is configured, a rewrite pass re-voices the
+     * result before returning.
+     *
+     * Fallback ladder: if the LLM misformats / picks an unknown tool /
+     * a tool handler fails, drop down to a direct chat answer with
+     * personality applied. The feature never hard-fails.
      */
     if (strcmp(method, "POST") == 0 && strcmp(path, "/infer") == 0) {
         char *body_start = strstr(req, "\r\n\r\n");
@@ -844,61 +1154,263 @@ static void handle_http(compat_socket_t cfd, const char *client_ip)
             compat_close_socket(cfd); return;
         }
 
-        /* Stage 1: Think model — reason about the intent */
-        char reasoning[768] = {0};
-        if (g_think_host[0] != '\0') {
-            char think_prompt[640];
-            snprintf(think_prompt, sizeof(think_prompt),
-                "User intent: %.400s "
-                "Analyze what NML operations are needed. "
-                "Be concise (2-3 sentences).",
-                prompt);
-            llm_call(g_think_host, g_think_port, g_llm_path,
-                     NULL, think_prompt, reasoning, sizeof(reasoning));
-        }
+        /* Per-request trace: each pipeline stage appends a step record.
+         * The dashboard renders these as a click-to-expand timeline. */
+        char steps_json[16384];
+        steps_json[0] = '\0';
+        int  steps_pos   = 0;
+        int  steps_count = 0;
 
-        /* Stage 2: Code model — generate NML spec text */
-        char spec_text[512] = {0};
-        if (g_code_host[0] != '\0') {
-            char code_prompt[768];
-            if (reasoning[0] != '\0') {
-                snprintf(code_prompt, sizeof(code_prompt),
-                    "Analysis: %.300s Intent: %.200s "
-                    "Write a concise NML spec (1-2 sentences).",
-                    reasoning, prompt);
-            } else {
-                snprintf(code_prompt, sizeof(code_prompt),
-                    "%.400s Write a concise NML spec (1-2 sentences).", prompt);
+        /* ── Stage 1: LLM picks a tool ─────────────────────────────
+         * Build the tool-select prompt from g_tools[]. The classifier
+         * is deliberately run without personality so the routing
+         * decision stays neutral and well-formed JSON. */
+        char tool_menu[1536] = {0};
+        {
+            int tp = 0;
+            for (int i = 0; i < NUM_TOOLS && tp < (int)sizeof(tool_menu) - 128; i++) {
+                tp += snprintf(tool_menu + tp, sizeof(tool_menu) - (size_t)tp,
+                    "  %s: %s\n", g_tools[i].name, g_tools[i].desc);
             }
-            llm_call(g_code_host, g_code_port, g_llm_path,
-                     "Generate a minimal NML program spec. "
-                     "Output only the spec text.",
-                     code_prompt, spec_text, sizeof(spec_text));
         }
 
-        /* Publish as MSG_SPEC for Architect to process */
-        if (spec_text[0] != '\0') {
-            char spec_json[640];
-            snprintf(spec_json, sizeof(spec_json),
-                "{\"source\":\"emissary-infer\",\"spec\":\"%s\"}", spec_text);
-            uint8_t pkt[NML_MAX_PROGRAM_LEN + 64];
-            int pkt_len = msg_encode(pkt, sizeof(pkt), MSG_SPEC,
-                                     g_agent_name, g_http_port, spec_json);
-            if (pkt_len > 0)
-                mqtt_transport_publish(&g_mqtt, MSG_SPEC, pkt, (size_t)pkt_len);
+        char classify_prompt[2048];
+        snprintf(classify_prompt, sizeof(classify_prompt),
+            "You are the router for an NML collective's boundary agent. "
+            "A human has sent a prompt. Choose the single most appropriate "
+            "tool to handle it. Output one line of JSON, no prose:\n"
+            "  {\"tool\":\"<name>\",\"args\":{...}}\n\n"
+            "Available tools:\n%s\n"
+            "Human prompt: %.400s",
+            tool_menu, prompt);
+
+        char tool_name[64] = "answer";
+        char tool_args[768] = "{}";
+        const char *route_host = router_host_resolved();
+        if (route_host && route_host[0] != '\0') {
+            char select_out[1024] = {0};
+            long t0 = emissary_now_ms();
+            /* Classifier uses the router (general-purpose) LLM — local NML
+             * specialists like nml-think-v2 aren't trained for JSON tool
+             * routing and reliably misclassify build requests as chat. */
+            int rc = llm_call(route_host,
+                              router_port_resolved(),
+                              router_path_resolved(),
+                              router_model_resolved(),
+                              "Output only a single JSON object. No prose.",
+                              classify_prompt, select_out, sizeof(select_out));
+            long classify_ms = emissary_now_ms() - t0;
+            strip_think_tags(select_out);
+            if (g_debug_tools) {
+                printf("[emissary/debug] tool-select rc=%d raw=%.300s%s\n",
+                       rc, select_out,
+                       (int)strlen(select_out) > 300 ? "…" : "");
+            }
+            steps_append(steps_json, &steps_pos, sizeof(steps_json),
+                         &steps_count, "emissary", "classify",
+                         classify_ms,
+                         rc > 0 ? "tool-selection LLM call"
+                                : "classifier call failed",
+                         select_out);
+            if (rc > 0) {
+                /* Extract "tool" string value */
+                char *t = strstr(select_out, "\"tool\":");
+                if (t) {
+                    t += 7;
+                    while (*t == ' ' || *t == '"') t++;
+                    int j = 0;
+                    while (*t && *t != '"' && j < (int)sizeof(tool_name) - 1)
+                        tool_name[j++] = *t++;
+                    tool_name[j] = '\0';
+                }
+                /* Extract "args":{ ... } — copy the whole object verbatim
+                 * so each handler's own json_str can pick fields out. */
+                char *a = strstr(select_out, "\"args\":");
+                if (a) {
+                    a += 7;
+                    while (*a == ' ') a++;
+                    if (*a == '{') {
+                        int depth = 0, j = 0;
+                        while (*a && j < (int)sizeof(tool_args) - 1) {
+                            if (*a == '{') depth++;
+                            else if (*a == '}') { depth--; if (depth == 0) { tool_args[j++] = *a; break; } }
+                            tool_args[j++] = *a++;
+                        }
+                        tool_args[j] = '\0';
+                    }
+                }
+            }
         }
 
-        char resp_body[1536];
+        /* ── Stage 2: Look up the tool in the registry ───────────── */
+        const struct Tool *tool = NULL;
+        for (int i = 0; i < NUM_TOOLS; i++) {
+            if (strcmp(g_tools[i].name, tool_name) == 0) {
+                tool = &g_tools[i];
+                break;
+            }
+        }
+
+        /* Unknown tool (LLM hallucinated a name or returned junk) →
+         * fall back to the safe "answer" tool and let the LLM produce
+         * a direct reply. Preserves the "never hard-fail" invariant. */
+        int used_fallback = 0;
+        if (!tool) {
+            for (int i = 0; i < NUM_TOOLS; i++) {
+                if (strcmp(g_tools[i].name, "answer") == 0) {
+                    tool = &g_tools[i];
+                    break;
+                }
+            }
+            used_fallback = 1;
+        }
+
+        /* ── Stage 3: Execute ─────────────────────────────────────── */
+        char result[1536] = {0};
+        int handler_rc = 0;
+        int queued     = 0;
+        int rewrote    = 0;
+
+        if (tool->handler) {
+            long t_tool = emissary_now_ms();
+            handler_rc = tool->handler(tool_args, result, sizeof(result));
+            long tool_ms = emissary_now_ms() - t_tool;
+            char step_agent[64];
+            snprintf(step_agent, sizeof(step_agent),
+                     "emissary→%s", tool->action);
+            steps_append(steps_json, &steps_pos, sizeof(steps_json),
+                         &steps_count, step_agent, tool->name, tool_ms,
+                         handler_rc < 0 ? "handler failed → fallback"
+                                        : "handler ran",
+                         result);
+            if (handler_rc < 0) {
+                /* Handler failed (malformed args, downstream unreachable).
+                 * Drop to "answer" chat fallback. */
+                for (int i = 0; i < NUM_TOOLS; i++) {
+                    if (strcmp(g_tools[i].name, "answer") == 0) {
+                        tool = &g_tools[i];
+                        used_fallback = 1;
+                        break;
+                    }
+                }
+            } else {
+                queued = (strcmp(tool->action, "architect") == 0) ? 1 : 0;
+            }
+        }
+
+        /* "answer" action: direct LLM call with personality as system
+         * prompt. Also used as the fallback for unknown/failed tools. */
+        if (!tool->handler) {
+            char chat_out[1536] = {0};
+            int  chat_rc = 0;
+            long chat_ms = 0;
+            const char *chat_host = router_host_resolved();
+            if (chat_host && chat_host[0] != '\0') {
+                long t_chat = emissary_now_ms();
+                /* Chat fallback: a generic-conversation LLM is the right
+                 * fit. NML specialists produce gibberish on small-talk. */
+                chat_rc = llm_call(chat_host,
+                                   router_port_resolved(),
+                                   router_path_resolved(),
+                                   router_model_resolved(),
+                                   g_personality[0] ? g_personality : NULL,
+                                   prompt, chat_out, sizeof(chat_out));
+                chat_ms = emissary_now_ms() - t_chat;
+                strip_think_tags(chat_out);
+                if (g_debug_tools) {
+                    printf("[emissary/debug] chat rc=%d raw=%.300s%s\n",
+                           chat_rc, chat_out,
+                           (int)strlen(chat_out) > 300 ? "…" : "");
+                }
+            }
+            steps_append(steps_json, &steps_pos, sizeof(steps_json),
+                         &steps_count, "emissary", "chat", chat_ms,
+                         chat_rc > 0 ? "direct LLM answer (personality applied)"
+                                     : "chat call failed",
+                         chat_out);
+            if (chat_out[0]) {
+                snprintf(result, sizeof(result), "%s", chat_out);
+            } else if (!chat_host || chat_host[0] == '\0') {
+                snprintf(result, sizeof(result),
+                    "[no router/think host configured — set --router-host or --think-host]");
+            } else if (chat_rc < 0) {
+                snprintf(result, sizeof(result),
+                    "[LLM call failed — check emissary log and host %s:%u]",
+                    chat_host, router_port_resolved());
+            } else {
+                snprintf(result, sizeof(result),
+                    "[LLM returned empty content — try --debug-tools to see raw response]");
+            }
+        }
+
+        /* ── Stage 4: Personality rewrite on oracle result ────────
+         * oracle_ask produces factual text from another agent; re-voice
+         * it through personality before returning. The "answer" path
+         * already used personality as its system prompt, so no rewrite
+         * is needed there. The architect path returns a brief status
+         * confirmation that's internal-ish — skip rewrite. */
+        {
+            const char *rw_host = router_host_resolved();
+            if (strcmp(tool->action, "oracle") == 0 &&
+                g_personality[0] && rw_host && rw_host[0]) {
+                char rewrite_prompt[1536];
+                snprintf(rewrite_prompt, sizeof(rewrite_prompt),
+                    "Rewrite the following factual answer in the voice "
+                    "described by the system prompt above. Preserve every "
+                    "fact; do not invent new information; do not add "
+                    "preamble. Keep it under 3 sentences.\n\n"
+                    "Factual answer: %.800s",
+                    result);
+                char rewritten[1536] = {0};
+                long t_rw = emissary_now_ms();
+                int rn = llm_call(rw_host,
+                                  router_port_resolved(),
+                                  router_path_resolved(),
+                                  router_model_resolved(),
+                                  g_personality, rewrite_prompt,
+                                  rewritten, sizeof(rewritten));
+                long rw_ms = emissary_now_ms() - t_rw;
+                strip_think_tags(rewritten);
+                steps_append(steps_json, &steps_pos, sizeof(steps_json),
+                             &steps_count, "emissary", "rewrite", rw_ms,
+                             rn > 0 ? "re-voiced oracle answer in personality"
+                                    : "rewrite failed → returning raw oracle answer",
+                             rewritten);
+                if (rn > 0 && rewritten[0] != '\0') {
+                    snprintf(result, sizeof(result), "%s", rewritten);
+                    rewrote = 1;
+                }
+            }
+        }
+
+        /* ── Stage 5: Respond ─────────────────────────────────────── *
+         * Escape result text before interpolating into JSON — LLM output
+         * routinely contains literal " and \ characters that would otherwise
+         * make the response unparseable. Tool name + action label are
+         * controlled by the registry (no special chars), so they're safe
+         * to interpolate raw. */
+        char esc_result[3072];
+        json_escape(result, esc_result, sizeof(esc_result));
+
+        /* Static so the 24 KB doesn't sit on stack; HTTP server is single-
+         * threaded for handle_http so this is safe. */
+        static char resp_body[24576];
         snprintf(resp_body, sizeof(resp_body),
-            "{\"ok\":true,\"reasoning\":\"%s\",\"spec\":\"%s\",\"queued\":%s}",
-            reasoning[0]  ? reasoning  : "",
-            spec_text[0]  ? spec_text  : "",
-            spec_text[0]  ? "true" : "false");
+            "{\"ok\":true,\"tool\":\"%s\",\"action\":\"%s\","
+             "\"%s\":\"%s\",\"queued\":%s,\"rewritten\":%s,"
+             "\"fallback\":%s,\"steps\":[%s]}",
+            tool->name, tool->action,
+            (strcmp(tool->action, "architect") == 0) ? "spec" : "answer",
+            esc_result,
+            queued  ? "true" : "false",
+            rewrote ? "true" : "false",
+            used_fallback ? "true" : "false",
+            steps_json);
         http_send(cfd, 200, resp_body);
-        printf("[emissary] /infer  think=%s code=%s queued=%s\n",
-               g_think_host[0] ? "yes" : "no",
-               g_code_host[0]  ? "yes" : "no",
-               spec_text[0]    ? "yes" : "no");
+        printf("[emissary] /infer  tool=%s  fallback=%s  rewritten=%s\n",
+               tool->name,
+               used_fallback ? "yes" : "no",
+               rewrote       ? "yes" : "no");
         compat_close_socket(cfd); return;
     }
 
@@ -932,7 +1444,20 @@ static void print_usage(const char *prog)
         "          [--oracle HOST]   [--oracle-port PORT]\n"
         "          [--think-host HOST] [--think-port PORT] [--think-model MODEL]\n"
         "          [--code-host HOST]  [--code-port PORT]  [--code-model MODEL]\n"
-        "          [--llm-path PATH]   [--llm-api-key KEY]\n",
+        "          [--llm-path PATH]   [--llm-api-key KEY]\n"
+        "          [--router-host HOST] [--router-port PORT]\n"
+        "          [--router-path PATH] [--router-model MODEL]\n"
+        "          [--personality TEXT | --personality-file PATH]\n"
+        "\n"
+        "  --router-* sets a separate general-purpose LLM for the tool\n"
+        "  classifier, chat fallback, and personality rewrite. NML-specialized\n"
+        "  models (think/code) reliably misclassify and produce gibberish on\n"
+        "  these tasks; route them through Haiku/GPT/etc instead. Falls back\n"
+        "  to the think host if --router-host is unset.\n"
+        "\n"
+        "  --personality / --personality-file sets a system prompt applied\n"
+        "  to the think stage (shapes the reasoning text users see). The\n"
+        "  code stage keeps its strict 'output only NML spec' system prompt.\n",
         prog);
 }
 
@@ -976,6 +1501,35 @@ int main(int argc, char *argv[])
             snprintf(g_think_model, sizeof(g_think_model), "%s", argv[++i]);
         else if (strcmp(argv[i], "--code-model") == 0 && i + 1 < argc)
             snprintf(g_code_model, sizeof(g_code_model), "%s", argv[++i]);
+        else if (strcmp(argv[i], "--personality") == 0 && i + 1 < argc)
+            snprintf(g_personality, sizeof(g_personality), "%s", argv[++i]);
+        else if (strcmp(argv[i], "--personality-file") == 0 && i + 1 < argc) {
+            const char *pf = argv[++i];
+            FILE *f = fopen(pf, "rb");
+            if (f) {
+                size_t n = fread(g_personality, 1,
+                                 sizeof(g_personality) - 1, f);
+                g_personality[n] = '\0';
+                fclose(f);
+                /* Strip a trailing newline so logs don't get a blank line. */
+                while (n > 0 && (g_personality[n-1] == '\n' ||
+                                 g_personality[n-1] == '\r'))
+                    g_personality[--n] = '\0';
+            } else {
+                fprintf(stderr,
+                    "[emissary] --personality-file: cannot open %s\n", pf);
+            }
+        }
+        else if (strcmp(argv[i], "--debug-tools") == 0)
+            g_debug_tools = 1;
+        else if (strcmp(argv[i], "--router-host") == 0 && i + 1 < argc)
+            snprintf(g_router_host, sizeof(g_router_host), "%s", argv[++i]);
+        else if (strcmp(argv[i], "--router-port") == 0 && i + 1 < argc)
+            g_router_port = (uint16_t)atoi(argv[++i]);
+        else if (strcmp(argv[i], "--router-path") == 0 && i + 1 < argc)
+            snprintf(g_router_path, sizeof(g_router_path), "%s", argv[++i]);
+        else if (strcmp(argv[i], "--router-model") == 0 && i + 1 < argc)
+            snprintf(g_router_model, sizeof(g_router_model), "%s", argv[++i]);
         else if (strcmp(argv[i], "--help") == 0) {
             print_usage(argv[0]); return 0;
         }
@@ -1027,6 +1581,19 @@ int main(int argc, char *argv[])
         printf("[emissary] infer pipeline: think=%s:%u  code=%s:%u\n",
                g_think_host[0] ? g_think_host : "(disabled)", g_think_port,
                g_code_host[0]  ? g_code_host  : "(disabled)", g_code_port);
+    {
+        const char *r = router_host_resolved();
+        printf("[emissary] router (classifier+chat+rewrite): %s:%u  model=%s\n",
+               (r && r[0]) ? r : "(disabled)",
+               r == g_router_host ? g_router_port : g_think_port,
+               router_model_resolved()[0] ? router_model_resolved() : "(default)");
+    }
+    if (g_personality[0]) {
+        int plen = (int)strlen(g_personality);
+        int preview = plen > 60 ? 60 : plen;
+        printf("[emissary] personality: %d chars — \"%.*s%s\"\n",
+               plen, preview, g_personality, plen > 60 ? "…" : "");
+    }
 
     /* ── Main loop ── */
     time_t last_heartbeat = 0;

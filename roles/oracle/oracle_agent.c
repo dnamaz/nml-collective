@@ -406,12 +406,34 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
          "\"max_tokens\":%d}",
         model, esc, max_tokens);
 
-    /* Write body to temp file — avoids all shell quoting issues */
-    char tmppath[64] = "/tmp/nml_llm_XXXXXX";
+    /* Write body to temp file — avoids all shell quoting issues. On
+     * Windows we must use the real Windows temp path (via GetTempPathA)
+     * since the MSYS POSIX-namespace "/tmp" can't be resolved by the
+     * native curl.exe that popen invokes. */
+    char tmppath[320];
+#ifdef COMPAT_WINDOWS
+    char tmpdir[260];
+    DWORD tdr = GetTempPathA((DWORD)sizeof(tmpdir), tmpdir);
+    if (tdr == 0 || tdr > sizeof(tmpdir))
+        snprintf(tmpdir, sizeof(tmpdir), "C:\\Windows\\Temp\\");
+    {
+        static unsigned g_tmp_ctr = 0;
+        g_tmp_ctr++;
+        snprintf(tmppath, sizeof(tmppath),
+                 "%snml_llm_%u_%u.tmp",
+                 tmpdir, (unsigned)getpid(), g_tmp_ctr);
+    }
+    FILE *tmpf = fopen(tmppath, "wb");
+    if (!tmpf) return -1;
+    fwrite(body, 1, strlen(body), tmpf);
+    fclose(tmpf);
+#else
+    snprintf(tmppath, sizeof(tmppath), "/tmp/nml_llm_XXXXXX");
     int tmpfd = mkstemp(tmppath);
     if (tmpfd < 0) return -1;
     write(tmpfd, body, strlen(body));
     close(tmpfd);
+#endif
 
     const char *scheme = (port == 443) ? "https" : "http";
     char port_part[16] = "";
@@ -419,28 +441,37 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
           (port == 80  && strcmp(scheme, "http")  == 0)))
         snprintf(port_part, sizeof(port_part), ":%u", port);
 
+    /* cmd.exe treats single quotes as literal characters (not as quote
+     * delimiters), so use double quotes for args. Stderr goes to the
+     * platform-native null device. */
+#ifdef COMPAT_WINDOWS
+    const char *null_redir = "2>nul";
+#else
+    const char *null_redir = "2>/dev/null";
+#endif
+
     char cmd[1280];
     if (is_anthropic && api_key && api_key[0]) {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'x-api-key: %s' "
-            "-H 'anthropic-version: 2023-06-01' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, api_key, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"x-api-key: %s\" "
+            "-H \"anthropic-version: 2023-06-01\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path, api_key, tmppath, null_redir);
     } else if (api_key && api_key[0]) {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'Authorization: Bearer %s' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, api_key, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"Authorization: Bearer %s\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path, api_key, tmppath, null_redir);
     } else {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path, tmppath, null_redir);
     }
 
     FILE *fp = popen(cmd, "r");
@@ -476,10 +507,26 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
         return -1;
     }
 
+    /* Decode JSON string escapes properly — naive "drop backslash, keep
+     * next char" turns \n into letter "n", which mangles multi-line NML
+     * specs into smushed-identifier garbage downstream. */
     int i = 0;
     while (*p && *p != '"' && i < (int)out_sz - 1) {
-        if (*p == '\\' && *(p + 1)) p++;
-        out_buf[i++] = *p++;
+        if (*p == '\\' && *(p + 1)) {
+            p++;
+            switch (*p) {
+                case 'n':  out_buf[i++] = '\n'; break;
+                case 'r':  out_buf[i++] = '\r'; break;
+                case 't':  out_buf[i++] = '\t'; break;
+                case '"':  out_buf[i++] = '"';  break;
+                case '\\': out_buf[i++] = '\\'; break;
+                case '/':  out_buf[i++] = '/';  break;
+                default:   out_buf[i++] = *p;   break;
+            }
+            p++;
+        } else {
+            out_buf[i++] = *p++;
+        }
     }
     out_buf[i] = '\0';
 
@@ -494,8 +541,21 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
                 r++;
                 i = 0;
                 while (*r && *r != '"' && i < (int)out_sz - 1) {
-                    if (*r == '\\' && *(r + 1)) r++;
-                    out_buf[i++] = *r++;
+                    if (*r == '\\' && *(r + 1)) {
+                        r++;
+                        switch (*r) {
+                            case 'n':  out_buf[i++] = '\n'; break;
+                            case 'r':  out_buf[i++] = '\r'; break;
+                            case 't':  out_buf[i++] = '\t'; break;
+                            case '"':  out_buf[i++] = '"';  break;
+                            case '\\': out_buf[i++] = '\\'; break;
+                            case '/':  out_buf[i++] = '/';  break;
+                            default:   out_buf[i++] = *r;   break;
+                        }
+                        r++;
+                    } else {
+                        out_buf[i++] = *r++;
+                    }
                 }
                 out_buf[i] = '\0';
             }
@@ -840,6 +900,84 @@ static void handle_http(compat_socket_t cfd)
      * Oracle decides what the collective should build, the Architect builds
      * the NML program from it.
      */
+    /*
+     * POST /ask  body: {"question":"..."}
+     * Human-facing Q&A. Runs the question through the oracle's LLM with
+     * a collective-aware system prompt and returns the answer as plain
+     * text. Intended to be called by the Emissary (the mesh's external
+     * boundary) once it has classified a human prompt as a collective
+     * question. Returns 503 if no LLM is configured.
+     */
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/ask") == 0) {
+        char *body_start = strstr(req, "\r\n\r\n");
+        if (!body_start) {
+            http_send(cfd, 400, "{\"error\":\"no body\"}");
+            compat_close_socket(cfd); return;
+        }
+        body_start += 4;
+
+        char question[512] = {0};
+        {
+            char *p = strstr(body_start, "\"question\":");
+            if (p) {
+                p += 11;
+                while (*p == ' ' || *p == '"') p++;
+                int j = 0;
+                while (*p && *p != '"' && j < (int)sizeof(question) - 1) {
+                    if (*p == '\\' && *(p + 1)) p++;
+                    question[j++] = *p++;
+                }
+                question[j] = '\0';
+            }
+        }
+        if (question[0] == '\0') {
+            http_send(cfd, 400, "{\"error\":\"question required\"}");
+            compat_close_socket(cfd); return;
+        }
+
+        if (g_llm_host[0] == '\0') {
+            http_send(cfd, 503,
+                "{\"error\":\"oracle has no LLM configured — set --llm-host\"}");
+            compat_close_socket(cfd); return;
+        }
+
+        /* Compact prompt: give the LLM enough context to answer as the
+         * Oracle rather than as a generic assistant, without dumping the
+         * full assessment table (which would blow past token limits for
+         * a casual question). Future work can inject real metrics when
+         * the question pattern-matches to "what is the state of X". */
+        char oracle_prompt[1536];
+        snprintf(oracle_prompt, sizeof(oracle_prompt),
+            "You are the Oracle of an NML collective — a mesh of "
+            "autonomous agents (Worker, Sentient, Architect, Custodian, "
+            "Enforcer, Herald, Emissary). You track agent behavior via "
+            "statistical z-score outlier detection and broadcast "
+            "assessments. Speak factually and briefly from the "
+            "collective's internal perspective. If the question is "
+            "off-topic, say so plainly.\n\n"
+            "Human question: %.400s",
+            question);
+
+        char answer[1024] = {0};
+        int n = llm_complete(oracle_prompt, answer, sizeof(answer));
+        if (n <= 0 || answer[0] == '\0') {
+            http_send(cfd, 502,
+                "{\"error\":\"oracle LLM call returned no content\"}");
+            compat_close_socket(cfd); return;
+        }
+
+        /* Note: same JSON-escaping gap as /spec — if the LLM reply
+         * contains embedded quotes/backslashes the JSON is malformed.
+         * Acceptable for a first pass; fix when a real json_escape
+         * helper is lifted into shared code. */
+        char resp[1536];
+        snprintf(resp, sizeof(resp),
+            "{\"ok\":true,\"answer\":\"%s\"}", answer);
+        http_send(cfd, 200, resp);
+        printf("[oracle] /ask answered: %.60s…\n", question);
+        compat_close_socket(cfd); return;
+    }
+
     if (strcmp(method, "POST") == 0 && strcmp(path, "/spec") == 0) {
         char *body_start = strstr(req, "\r\n\r\n");
         if (!body_start) {

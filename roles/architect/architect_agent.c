@@ -209,11 +209,33 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
             model, esc_usr, max_tokens);
     }
 
-    char tmppath[64] = "/tmp/nml_llm_XXXXXX";
+    /* Write the POST body to a temp file. On Windows we must use the real
+     * Windows temp path (via GetTempPathA), since the MSYS POSIX-namespace
+     * "/tmp" can't be resolved by the native curl.exe that popen invokes. */
+    char tmppath[320];
+#ifdef COMPAT_WINDOWS
+    char tmpdir[260];
+    DWORD tdr = GetTempPathA((DWORD)sizeof(tmpdir), tmpdir);
+    if (tdr == 0 || tdr > sizeof(tmpdir))
+        snprintf(tmpdir, sizeof(tmpdir), "C:\\Windows\\Temp\\");
+    {
+        static unsigned g_tmp_ctr = 0;
+        g_tmp_ctr++;
+        snprintf(tmppath, sizeof(tmppath),
+                 "%snml_llm_%u_%u.tmp",
+                 tmpdir, (unsigned)getpid(), g_tmp_ctr);
+    }
+    FILE *tmpf = fopen(tmppath, "wb");
+    if (!tmpf) return -1;
+    fwrite(body, 1, strlen(body), tmpf);
+    fclose(tmpf);
+#else
+    snprintf(tmppath, sizeof(tmppath), "/tmp/nml_llm_XXXXXX");
     int tmpfd = mkstemp(tmppath);
     if (tmpfd < 0) return -1;
     write(tmpfd, body, strlen(body));
     close(tmpfd);
+#endif
 
     const char *scheme = (port == 443) ? "https" : "http";
     char port_part[16] = "";
@@ -221,28 +243,37 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
           (port == 80  && strcmp(scheme, "http")  == 0)))
         snprintf(port_part, sizeof(port_part), ":%u", port);
 
+    /* cmd.exe treats single quotes as literal characters (not as quote
+     * delimiters), so use double quotes for args — those work on both
+     * shells. Stderr goes to the platform-native null device. */
+#ifdef COMPAT_WINDOWS
+    const char *null_redir = "2>nul";
+#else
+    const char *null_redir = "2>/dev/null";
+#endif
+
     char cmd[1280];
     if (is_anthropic && api_key && api_key[0]) {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'x-api-key: %s' "
-            "-H 'anthropic-version: 2023-06-01' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, api_key, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"x-api-key: %s\" "
+            "-H \"anthropic-version: 2023-06-01\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path, api_key, tmppath, null_redir);
     } else if (api_key && api_key[0]) {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'Authorization: Bearer %s' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, api_key, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"Authorization: Bearer %s\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path, api_key, tmppath, null_redir);
     } else {
         snprintf(cmd, sizeof(cmd),
-            "curl -s --max-time 30 -X POST '%s://%s%s%s' "
-            "-H 'Content-Type: application/json' "
-            "-d '@%s' 2>/dev/null",
-            scheme, host, port_part, path, tmppath);
+            "curl -s --max-time 30 -X POST \"%s://%s%s%s\" "
+            "-H \"Content-Type: application/json\" "
+            "-d \"@%s\" %s",
+            scheme, host, port_part, path, tmppath, null_redir);
     }
 
     FILE *fp = popen(cmd, "r");
@@ -277,10 +308,26 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
         return -1;
     }
 
+    /* Decode JSON string escapes properly — the previous "drop backslash,
+     * keep next char" turns \n into letter "n", which mangles multi-line
+     * NML programs into smushed-identifier garbage that workers can't parse. */
     int i = 0;
     while (*p && *p != '"' && i < (int)out_sz - 1) {
-        if (*p == '\\' && *(p + 1)) p++;
-        out_buf[i++] = *p++;
+        if (*p == '\\' && *(p + 1)) {
+            p++;
+            switch (*p) {
+                case 'n':  out_buf[i++] = '\n'; break;
+                case 'r':  out_buf[i++] = '\r'; break;
+                case 't':  out_buf[i++] = '\t'; break;
+                case '"':  out_buf[i++] = '"';  break;
+                case '\\': out_buf[i++] = '\\'; break;
+                case '/':  out_buf[i++] = '/';  break;
+                default:   out_buf[i++] = *p;   break;
+            }
+            p++;
+        } else {
+            out_buf[i++] = *p++;
+        }
     }
     out_buf[i] = '\0';
 
@@ -294,8 +341,21 @@ static int llm_curl(const char *host, uint16_t port, const char *path,
                 r++;
                 i = 0;
                 while (*r && *r != '"' && i < (int)out_sz - 1) {
-                    if (*r == '\\' && *(r + 1)) r++;
-                    out_buf[i++] = *r++;
+                    if (*r == '\\' && *(r + 1)) {
+                        r++;
+                        switch (*r) {
+                            case 'n':  out_buf[i++] = '\n'; break;
+                            case 'r':  out_buf[i++] = '\r'; break;
+                            case 't':  out_buf[i++] = '\t'; break;
+                            case '"':  out_buf[i++] = '"';  break;
+                            case '\\': out_buf[i++] = '\\'; break;
+                            case '/':  out_buf[i++] = '/';  break;
+                            default:   out_buf[i++] = *r;   break;
+                        }
+                        r++;
+                    } else {
+                        out_buf[i++] = *r++;
+                    }
                 }
                 out_buf[i] = '\0';
             }

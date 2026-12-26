@@ -14,6 +14,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include "compat.h"
 
 /*
@@ -40,6 +41,20 @@ void http_send_html(compat_socket_t fd, const char *body, size_t len);
  */
 void http_send_binary(compat_socket_t fd, const char *content_type,
                       const char *data, size_t len);
+
+/*
+ * Stream a binary response from an open FILE. Writes headers (Content-Length
+ * = len) then reads the file in fixed windows and writes to the socket. Does
+ * NOT close f — caller retains ownership. len must match the number of bytes
+ * readable from the current file position; the headers are committed before
+ * the body, so a truncated file will produce a short-but-advertised-length
+ * response that clients will detect as a protocol error.
+ *
+ * Returns the total number of body bytes written, or -1 if the socket write
+ * failed (client disconnect mid-stream). Headers are always attempted.
+ */
+long http_send_binary_stream(compat_socket_t fd, const char *content_type,
+                             FILE *f, size_t len);
 
 /*
  * Receive an HTTP request into buf, looping recv until the full body
