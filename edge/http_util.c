@@ -98,6 +98,25 @@ void http_send_html(compat_socket_t fd, const char *body, size_t len)
     send(fd, body, len, 0);
 }
 
+/* ── send_all ──────────────────────────────────────────────────────── */
+
+/*
+ * Loop send() until every byte is written or the socket returns an error.
+ * TCP send() may return a short count when the kernel buffer is full; for
+ * streamed bodies (which issue many calls with larger windows) this is the
+ * difference between a correct response and a silently truncated one.
+ */
+static int send_all(compat_socket_t fd, const char *buf, size_t len)
+{
+    size_t off = 0;
+    while (off < len) {
+        int n = (int)send(fd, buf + off, len - off, 0);
+        if (n <= 0) return -1;
+        off += (size_t)n;
+    }
+    return 0;
+}
+
 /* ── http_send_binary ──────────────────────────────────────────────── */
 
 void http_send_binary(compat_socket_t fd, const char *content_type,
@@ -111,8 +130,37 @@ void http_send_binary(compat_socket_t fd, const char *content_type,
         "Access-Control-Allow-Origin: *\r\n"
         "Connection: close\r\n\r\n",
         content_type, len);
-    send(fd, hdr, (size_t)hdr_len, 0);
-    send(fd, data, len, 0);
+    send_all(fd, hdr, (size_t)hdr_len);
+    send_all(fd, data, len);
+}
+
+/* ── http_send_binary_stream ───────────────────────────────────────── */
+
+long http_send_binary_stream(compat_socket_t fd, const char *content_type,
+                             FILE *f, size_t len)
+{
+    char hdr[256];
+    int hdr_len = snprintf(hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Length: %zu\r\n"
+        "Access-Control-Allow-Origin: *\r\n"
+        "Connection: close\r\n\r\n",
+        content_type, len);
+    if (send_all(fd, hdr, (size_t)hdr_len) < 0) return -1;
+
+    char buf[65536];
+    size_t remaining = len;
+    long   total     = 0;
+    while (remaining > 0) {
+        size_t want = remaining < sizeof(buf) ? remaining : sizeof(buf);
+        size_t got  = fread(buf, 1, want, f);
+        if (got == 0) break;
+        if (send_all(fd, buf, got) < 0) return -1;
+        total     += (long)got;
+        remaining -= got;
+    }
+    return total;
 }
 
 /* ── http_recv_full ─────────────────────────────────────────────────── */

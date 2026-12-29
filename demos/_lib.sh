@@ -25,9 +25,43 @@ esac
 PIDS=()
 BROKER_HOST="${BROKER_HOST:-127.0.0.1}"
 BROKER_PORT="${BROKER_PORT:-1883}"
-# Homebrew installs mosquitto to /opt/homebrew/sbin on macOS (Apple Silicon).
-# Override with: MOSQUITTO_BIN=/path/to/mosquitto bash demos/demo.sh
-MOSQUITTO_BIN="${MOSQUITTO_BIN:-/opt/homebrew/sbin/mosquitto}"
+
+# Mosquitto binary: honor MOSQUITTO_BIN if set, else probe the usual OS-specific
+# install locations. Falls back to bare "mosquitto" so PATH lookup is the last
+# resort. Override with: MOSQUITTO_BIN=/path/to/mosquitto bash demos/demo.sh
+if [[ -z "${MOSQUITTO_BIN:-}" ]]; then
+    _mosq_candidates=()
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*)
+            # Use Windows-style paths so CreateProcess can launch the
+            # binary without relying on MSYS path translation (which
+            # demo.sh now disables for HTTP path arguments).
+            _mosq_candidates=(
+                "C:/Program Files/mosquitto/mosquitto.exe"
+                "C:/msys64/ucrt64/bin/mosquitto.exe"
+                "C:/msys64/mingw64/bin/mosquitto.exe"
+            )
+            ;;
+        Darwin)
+            _mosq_candidates=(
+                "/opt/homebrew/sbin/mosquitto"   # Apple Silicon brew
+                "/usr/local/sbin/mosquitto"      # Intel brew
+            )
+            ;;
+        *)
+            _mosq_candidates=(
+                "/usr/sbin/mosquitto"
+                "/usr/bin/mosquitto"
+            )
+            ;;
+    esac
+    for _m in "${_mosq_candidates[@]}"; do
+        [[ -x "$_m" ]] && MOSQUITTO_BIN="$_m" && break
+    done
+    MOSQUITTO_BIN="${MOSQUITTO_BIN:-mosquitto}"
+    unset _mosq_candidates _m
+fi
+export MOSQUITTO_BIN
 
 nml_cleanup() {
     echo ""

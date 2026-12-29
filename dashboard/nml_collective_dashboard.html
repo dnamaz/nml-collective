@@ -284,6 +284,89 @@ body.drawer-open .bottom-bar { right: calc(var(--drawer-w) + 22px); }
 .modal .btn-submit { background: #238636; color: #fff; }
 .modal .btn-cancel { background: rgba(48,54,61,0.6); color: var(--text-dim); }
 .modal-result { font-size: 10px; margin-top: 5px; min-height: 14px; }
+.modal .modal-meta { font-size: 9px; color: var(--text-muted); margin-top: 3px; }
+.modal-lg { width: 640px; }
+.modal .modal-row select { width: 100%; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-family: inherit; font-size: 10px; padding: 6px 7px; flex: 1; }
+.modal .modal-row select:focus { outline: none; border-color: var(--accent); }
+
+/* Tab bar inside modals */
+.tab-bar { display: flex; gap: 4px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.tab-bar .tab { background: transparent; border: none; color: var(--text-dim); padding: 6px 12px; font-family: inherit; font-size: 10px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tab-bar .tab:hover { color: var(--text); }
+.tab-bar .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+
+/* File drop zone */
+.dropzone { border: 1px dashed var(--border); border-radius: 6px; padding: 18px; text-align: center; transition: border-color .15s, background .15s; background: rgba(88,166,255,0.02); }
+.dropzone.dragover { border-color: var(--accent); background: rgba(88,166,255,0.08); }
+.dropzone-inner { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.dz-icon { font-size: 20px; color: var(--text-dim); line-height: 1; }
+.dz-text { font-size: 10px; color: var(--text); }
+.dz-text code { background: rgba(88,166,255,0.12); padding: 1px 4px; border-radius: 3px; font-size: 9px; }
+.dim { color: var(--text-dim); }
+.btn-file { background: rgba(48,54,61,0.6); color: var(--text-bright); border-radius: 4px; padding: 5px 12px; font-size: 10px; cursor: pointer; border: 1px solid var(--border); }
+.btn-file:hover { border-color: var(--accent); }
+.dz-status { font-size: 9px; margin-top: 4px; }
+
+/* Inline "what goes in this textarea" hint */
+.format-hint { font-size: 9px; color: var(--text-dim); margin-top: 4px; display: flex; gap: 8px; align-items: center; line-height: 1.4; }
+.format-hint span { flex: 1; }
+.format-hint code { background: rgba(88,166,255,0.12); padding: 0 3px; border-radius: 2px; font-size: 9px; color: var(--text); }
+.format-hint .eg-btn { background: transparent; border: 1px solid var(--border); color: var(--accent); font-size: 9px; padding: 2px 8px; border-radius: 3px; cursor: pointer; font-family: inherit; flex: 0 0 auto; }
+.format-hint .eg-btn:hover { border-color: var(--accent); background: rgba(88,166,255,0.08); }
+
+/* Progress bar */
+.modal-progress { margin-top: 6px; display: flex; gap: 8px; align-items: center; }
+.modal-progress .bar { flex: 1; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.modal-progress .fill { height: 100%; background: var(--accent); width: 0%; transition: width .1s; }
+.modal-progress span { font-size: 9px; color: var(--text-dim); min-width: 80px; text-align: right; }
+
+/* History (recent prompts) */
+.history-box { margin-top: 6px; }
+.history-head { display: flex; justify-content: space-between; align-items: center; font-size: 9px; color: var(--text-dim); margin-bottom: 3px; }
+.history-clear { background: transparent; border: none; color: var(--text-dim); font-size: 9px; cursor: pointer; font-family: inherit; }
+.history-clear:hover { color: var(--red); }
+.history-list { max-height: 100px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; background: rgba(13,17,23,0.4); }
+.history-list .empty { font-size: 9px; color: var(--text-muted); padding: 6px 8px; }
+.history-item { font-size: 10px; color: var(--text); padding: 4px 8px; cursor: pointer; border-bottom: 1px solid rgba(48,54,61,0.3); display: flex; gap: 8px; align-items: center; }
+.history-item:last-child { border-bottom: none; }
+.history-item:hover { background: rgba(88,166,255,0.08); color: var(--text-bright); }
+.history-item .hist-prompt { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-item .hist-badge { flex: 0 0 auto; font-size: 9px; color: var(--accent); background: rgba(88,166,255,0.1); border: 1px solid rgba(88,166,255,0.2); border-radius: 3px; padding: 1px 5px; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Action badges on emissary result — one colour per classified path */
+.badge-oracle, .badge-architect, .badge-chat {
+  display: inline-block; font-size: 9px; padding: 1px 6px; border-radius: 3px;
+  margin-right: 6px; text-transform: uppercase; letter-spacing: 0.5px;
+  font-weight: 600;
+}
+.badge-oracle    { background: rgba(210,153,34,0.15); color: var(--yellow); border: 1px solid rgba(210,153,34,0.35); }
+.badge-architect { background: rgba(63,185,80,0.15);  color: var(--green);  border: 1px solid rgba(63,185,80,0.35); }
+.badge-chat      { background: rgba(88,166,255,0.15); color: var(--accent); border: 1px solid rgba(88,166,255,0.35); }
+.badge-rewrite   { display: inline-block; font-size: 9px; padding: 1px 6px; border-radius: 3px; margin-right: 6px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; background: rgba(248,81,73,0.08); color: var(--text-dim); border: 1px dashed rgba(88,166,255,0.3); }
+.badge-tool      { display: inline-block; font-size: 9px; padding: 1px 6px; border-radius: 3px; margin-right: 6px; font-family: 'SF Mono', monospace; background: rgba(13,17,23,0.4); color: var(--text-dim); border: 1px solid var(--border); }
+.badge-fallback  { display: inline-block; font-size: 9px; padding: 1px 6px; border-radius: 3px; margin-right: 6px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; background: rgba(248,81,73,0.15); color: var(--red); border: 1px solid rgba(248,81,73,0.35); }
+
+/* Trace timeline (pipeline detail modal) */
+.trace-link { font-size: 9px; color: var(--text-dim); margin-left: 8px; cursor: pointer; text-decoration: underline dashed; }
+.trace-link:hover { color: var(--accent); }
+.trace-list { max-height: 60vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; background: rgba(13,17,23,0.4); }
+.trace-list .empty { font-size: 10px; color: var(--text-dim); padding: 12px; text-align: center; }
+.trace-step { padding: 6px 10px; border-bottom: 1px solid rgba(48,54,61,0.3); display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.trace-step:last-child { border-bottom: none; }
+.trace-step:hover { background: rgba(88,166,255,0.06); }
+.trace-step .agent { flex: 0 0 140px; font-family: 'SF Mono', monospace; font-size: 9px; color: var(--accent); }
+.trace-step .stage { flex: 0 0 90px; font-size: 9px; color: var(--text); }
+.trace-step .ms { flex: 0 0 60px; font-size: 9px; color: var(--text-dim); text-align: right; }
+.trace-step .detail { flex: 1; font-size: 10px; color: var(--text); }
+.trace-step .chev { flex: 0 0 12px; color: var(--text-muted); font-size: 9px; line-height: 1.4; transition: transform .15s; }
+.trace-step.expanded .chev { transform: rotate(90deg); color: var(--accent); }
+.trace-raw { display: none; padding: 8px 10px 12px 158px; font-family: 'SF Mono', monospace; font-size: 9px; color: var(--text-dim); white-space: pre-wrap; word-break: break-word; background: rgba(5,8,15,0.4); border-bottom: 1px solid rgba(48,54,61,0.3); }
+.trace-raw.shown { display: block; }
+.trace-pending { padding: 6px 10px; font-size: 9px; color: var(--yellow); display: flex; gap: 8px; align-items: center; border-top: 1px dashed rgba(210,153,34,0.35); }
+.trace-pending::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); animation: trace-pulse 1.2s infinite; }
+@keyframes trace-pulse { 0%,100% { opacity: 0.4 } 50% { opacity: 1 } }
 
 /* ── Misc ── */
 .empty { color: var(--text-muted); font-size: 10px; padding: 8px 0; text-align: center; }
@@ -340,11 +423,18 @@ body.drawer-open .bottom-bar { right: calc(var(--drawer-w) + 22px); }
 </div>
 
 <!-- Submit program modal -->
-<div class="modal-bg" id="submitModal">
-  <div class="modal">
-    <h3>Submit Program to Sentient</h3>
-    <p class="modal-hint">Paste NML program text. Sentient will sign and broadcast to all workers via MQTT.</p>
-    <textarea id="submitNml" placeholder="LD R0 @training_data&#10;TNET #1000 #0.01 #0&#10;...&#10;HALT"></textarea>
+<div class="modal-bg" id="submitModal" role="dialog" aria-modal="true" aria-labelledby="submitModalTitle">
+  <div class="modal modal-lg">
+    <h3 id="submitModalTitle">Submit Program to Sentient</h3>
+    <p class="modal-hint">Paste NML program text or pick a template. Sentient signs and broadcasts to workers via MQTT.</p>
+    <div class="modal-row">
+      <label for="submitTemplate">Template</label>
+      <select id="submitTemplate" onchange="loadTemplate(this.value)">
+        <option value="">— blank —</option>
+      </select>
+    </div>
+    <textarea id="submitNml" spellcheck="false" oninput="updateNmlStats()" placeholder="LD R0 @training_data&#10;TNET #1000 #0.01 #0&#10;...&#10;HALT"></textarea>
+    <div class="modal-meta"><span id="submitNmlStats">0 lines · 0 bytes</span></div>
     <div class="modal-result" id="submitResult"></div>
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeModal('submitModal')">Cancel</button>
@@ -354,18 +444,92 @@ body.drawer-open .bottom-bar { right: calc(var(--drawer-w) + 22px); }
 </div>
 
 <!-- Ingest data modal -->
-<div class="modal-bg" id="ingestModal">
-  <div class="modal">
-    <h3>Ingest Data via Custodian</h3>
-    <p class="modal-hint">Submit a named dataset as JSON float array. Custodian will convert to NebulaDisk tensor.</p>
-    <div class="modal-row"><label>Name</label><input type="text" id="ingestName" placeholder="e.g. transactions_us" /></div>
-    <div class="modal-row"><label>Author</label><input type="text" id="ingestAuthor" placeholder="e.g. worker_1" /></div>
-    <div class="modal-row"><label>Shape</label><input type="text" id="ingestShape" placeholder="e.g. 5,6 (rows,cols)" /></div>
-    <div class="modal-row"><label>Data</label><textarea id="ingestData" placeholder="[0.12, 0.85, 0.03, ...]" style="min-height:80px"></textarea></div>
+<div class="modal-bg" id="ingestModal" role="dialog" aria-modal="true" aria-labelledby="ingestModalTitle">
+  <div class="modal modal-lg">
+    <h3 id="ingestModalTitle">Ingest Data via Custodian</h3>
+    <p class="modal-hint">Paste text or drop a file. The custodian transforms it into a typed NebulaDisk tensor and submits to the Sentient for approval.</p>
+
+    <div class="tab-bar" role="tablist">
+      <button class="tab active" role="tab" data-tab="text" onclick="switchIngestTab('text')">Paste text</button>
+      <button class="tab"        role="tab" data-tab="file" onclick="switchIngestTab('file')">Upload file</button>
+    </div>
+
+    <div class="modal-row"><label for="ingestName">Name</label><input type="text" id="ingestName" placeholder="e.g. transactions_us" /></div>
+    <div class="modal-row">
+      <label for="ingestDtype">dtype</label>
+      <select id="ingestDtype">
+        <option value="f32" selected>f32 (float32)</option>
+        <option value="f64">f64 (float64)</option>
+        <option value="u8">u8 (uint8, 0–255)</option>
+      </select>
+      <label for="ingestFeatures" style="flex:0 0 60px">features</label>
+      <input type="number" id="ingestFeatures" min="1" value="1" style="flex:0 0 90px" />
+    </div>
+    <div class="modal-row">
+      <label for="ingestShape">shape</label>
+      <input type="text" id="ingestShape" placeholder="optional — e.g. 2,3,4 for N-D data (overrides features)" />
+    </div>
+
+    <div class="tab-panel active" data-panel="text">
+      <div class="modal-row">
+        <label for="ingestFormat">format</label>
+        <select id="ingestFormat" onchange="updateIngestHint()">
+          <option value="json" selected>JSON array</option>
+          <option value="csv">CSV rows</option>
+        </select>
+      </div>
+      <div class="modal-row"><label for="ingestData">Data</label><textarea id="ingestData" spellcheck="false" style="min-height:100px"></textarea></div>
+      <div class="format-hint" id="ingestFormatHint"></div>
+    </div>
+
+    <div class="tab-panel" data-panel="file">
+      <div class="dropzone" id="ingestDrop">
+        <div class="dropzone-inner">
+          <span class="dz-icon">⤓</span>
+          <div class="dz-text">Drop a <code>.csv</code>, <code>.json</code>, or <code>.bin</code> file here<br><span class="dim">or</span></div>
+          <label class="btn-file" for="ingestFile">Choose file</label>
+          <input type="file" id="ingestFile" accept=".csv,.json,.bin,application/json,text/csv,application/octet-stream" style="display:none" />
+          <div class="dz-status dim" id="ingestFileStatus">no file selected</div>
+        </div>
+      </div>
+      <div class="format-hint"><span><code>.json</code> / <code>.csv</code>: parsed per the text-tab format. <code>.bin</code>: raw dtype-sized bytes, uploaded via chunked ingest — best for datasets larger than ~1 MB.</span></div>
+    </div>
+
     <div class="modal-result" id="ingestResult"></div>
+    <div class="modal-progress" id="ingestProgress" style="display:none"><div class="bar"><div class="fill" id="ingestProgressFill"></div></div><span id="ingestProgressText"></span></div>
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeModal('ingestModal')">Cancel</button>
       <button class="btn-submit" onclick="ingestData()">Ingest</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pipeline trace modal — opened from "details" link on each emissary reply -->
+<div class="modal-bg" id="traceModal" role="dialog" aria-modal="true" aria-labelledby="traceModalTitle">
+  <div class="modal modal-lg">
+    <h3 id="traceModalTitle">Pipeline trace</h3>
+    <p class="modal-hint" id="tracePromptLine"></p>
+    <div class="trace-list" id="traceList"></div>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="closeModal('traceModal')">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Ask Emissary modal -->
+<div class="modal-bg" id="emissaryModal" role="dialog" aria-modal="true" aria-labelledby="emissaryModalTitle">
+  <div class="modal modal-lg">
+    <h3 id="emissaryModalTitle">Ask Emissary for Advice</h3>
+    <p class="modal-hint">Describe what you want in plain language. The Emissary runs a Think→Code pipeline and queues a compiled NML spec with the Architect.</p>
+    <div class="modal-row"><label for="emissaryPrompt">Prompt</label><textarea id="emissaryPrompt" spellcheck="false" placeholder="e.g. fraud detection on credit card transactions with 6 features and a 12-unit hidden layer" style="min-height:90px"></textarea></div>
+    <div class="history-box">
+      <div class="history-head">Recent prompts <button class="history-clear" onclick="clearPromptHistory()" title="Clear all">clear</button></div>
+      <div id="emissaryHistory" class="history-list"><div class="empty">no prior prompts</div></div>
+    </div>
+    <div class="modal-result" id="emissaryResult"></div>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="closeModal('emissaryModal')">Cancel</button>
+      <button class="btn-submit" onclick="submitEmissary()">Ask</button>
     </div>
   </div>
 </div>
@@ -428,8 +592,9 @@ body.drawer-open .bottom-bar { right: calc(var(--drawer-w) + 22px); }
 
 <!-- Bottom bar -->
 <div class="bottom-bar">
-  <button onclick="openModal('ingestModal')">Ingest Data</button>
-  <button class="secondary" onclick="openModal('submitModal')">Submit Program</button>
+  <button onclick="openIngestModal()">Ingest Data</button>
+  <button class="secondary" onclick="openSubmitModal()">Submit Program</button>
+  <button class="secondary" onclick="openEmissaryModal()">Ask Emissary</button>
 </div>
 
 <div class="kbd-hint">&#8593;&#8595; navigate &middot; Enter select &middot; Esc close</div>
@@ -1542,6 +1707,40 @@ async function showAssessDetail(phash) {
 /* ════════════════════════════════════════
    ACTIONS
    ════════════════════════════════════════ */
+/* Populate the template <select> from the latest Architect catalog, then
+ * focus the NML textarea. Called from the bottom-bar "Submit Program" click. */
+function openSubmitModal() {
+  const sel = document.getElementById('submitTemplate');
+  const current = sel.value;
+  sel.innerHTML = '<option value="">— blank —</option>';
+  (archTemplates || []).forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t.name || t.hash || '';
+    opt.textContent = `${t.name || 'unnamed'}${t.description ? ' — ' + t.description : ''}`;
+    sel.appendChild(opt);
+  });
+  sel.value = current || '';
+  openModal('submitModal');
+  updateNmlStats();
+  setTimeout(() => document.getElementById('submitNml').focus(), 50);
+}
+
+function loadTemplate(name) {
+  if (!name) return;
+  const t = (archTemplates || []).find(t => (t.name || t.hash) === name);
+  if (!t) return;
+  const body = t.body || t.nml || t.program || '';
+  if (body) document.getElementById('submitNml').value = body;
+  updateNmlStats();
+}
+
+function updateNmlStats() {
+  const txt = document.getElementById('submitNml').value;
+  const lines = txt ? txt.split('\n').length : 0;
+  const bytes = new Blob([txt]).size;
+  document.getElementById('submitNmlStats').textContent = `${lines} lines · ${bytes} bytes`;
+}
+
 async function submitProgram() {
   const nml = document.getElementById('submitNml').value.trim();
   if (!nml) return;
@@ -1616,37 +1815,259 @@ async function approveItem(src, hash) {
   } catch(e) { logEvent('system', 'approve failed: ' + e.message); }
 }
 
-/* #8 — data ingest */
-async function ingestData() {
-  const name   = document.getElementById('ingestName').value.trim();
-  const author = document.getElementById('ingestAuthor').value.trim();
-  const shapeStr = document.getElementById('ingestShape').value.trim();
-  const dataStr  = document.getElementById('ingestData').value.trim();
-  const el = document.getElementById('ingestResult');
+/* ── data ingest ────────────────────────────────────────────────────── */
 
-  if (!name || !dataStr) { el.textContent = 'Name and data required'; el.style.color = 'var(--red)'; return; }
+/* Bytes threshold above which we switch from /ingest (one-shot, 4 MiB cap)
+ * to /ingest/begin + /chunk + /commit (chunked). Well below the cap. */
+const INGEST_CHUNKED_THRESHOLD = 1 * 1024 * 1024;
+const INGEST_CHUNK_BYTES       = 256 * 1024;
 
-  let data;
-  try { data = JSON.parse(dataStr); } catch(e) { el.textContent = 'Invalid JSON: ' + e.message; el.style.color = 'var(--red)'; return; }
+let ingestSelectedFile = null;
 
-  const shape = shapeStr ? shapeStr.split(',').map(Number) : [];
-  const body = { name, author: author || 'dashboard', data };
-  if (shape.length > 0) body.shape = shape;
+/* Reference examples shown under the data textarea — keeps users from
+ * guessing at the wire format. 3 rows × 4 features, small enough to eyeball
+ * and large enough that the rows vs features relationship is obvious. */
+const INGEST_EXAMPLES = {
+  json: {
+    desc: 'Flat JSON array of numbers — <code>rows × features</code> values, row-major. Any whitespace is OK between values.',
+    placeholder: '[52000, 26, 1, 2000,\n 68000, 26, 2, 4000,\n 45000, 12, 1, 0]',
+    sample:      '[52000, 26, 1, 2000, 68000, 26, 2, 4000, 45000, 12, 1, 0]',
+    features:    4,
+  },
+  csv: {
+    desc: 'One row per line, values comma-separated. Lines starting with <code>#</code> are comments.',
+    placeholder: '# gross, periods, filing_status, dep_credit\n52000, 26, 1, 2000\n68000, 26, 2, 4000\n45000, 12, 1, 0',
+    sample:      '# gross, periods, filing_status, dep_credit\n52000, 26, 1, 2000\n68000, 26, 2, 4000\n45000, 12, 1, 0',
+    features:    4,
+  },
+};
 
-  el.textContent = 'Ingesting...';
-  el.style.color = 'var(--text-dim)';
-  try {
-    const resp = await fetch(ep(CFG.custodian, '/ingest'), {
+function updateIngestHint() {
+  const fmt  = document.getElementById('ingestFormat').value;
+  const ex   = INGEST_EXAMPLES[fmt] || INGEST_EXAMPLES.json;
+  const ta   = document.getElementById('ingestData');
+  const hint = document.getElementById('ingestFormatHint');
+  ta.placeholder = ex.placeholder;
+  hint.innerHTML =
+    `<span>${ex.desc}</span>` +
+    `<button class="eg-btn" onclick="insertIngestExample()">Insert example</button>`;
+}
+
+function insertIngestExample() {
+  const fmt = document.getElementById('ingestFormat').value;
+  const ex  = INGEST_EXAMPLES[fmt] || INGEST_EXAMPLES.json;
+  document.getElementById('ingestData').value     = ex.sample;
+  document.getElementById('ingestFeatures').value = ex.features;
+  /* Clear the optional N-D shape override so it doesn't collide with the
+   * example's 2-D `features`-derived shape. */
+  document.getElementById('ingestShape').value = '';
+  const nm = document.getElementById('ingestName');
+  if (!nm.value) nm.value = 'example_dataset';
+}
+
+function openIngestModal() {
+  ingestSelectedFile = null;
+  document.getElementById('ingestFile').value = '';
+  document.getElementById('ingestFileStatus').textContent = 'no file selected';
+  document.getElementById('ingestShape').value = '';
+  document.getElementById('ingestResult').textContent = '';
+  document.getElementById('ingestProgress').style.display = 'none';
+  switchIngestTab('text');
+  updateIngestHint();
+  openModal('ingestModal');
+  setTimeout(() => document.getElementById('ingestName').focus(), 50);
+}
+
+function switchIngestTab(tab) {
+  document.querySelectorAll('#ingestModal .tab').forEach(el =>
+    el.classList.toggle('active', el.dataset.tab === tab));
+  document.querySelectorAll('#ingestModal .tab-panel').forEach(el =>
+    el.classList.toggle('active', el.dataset.panel === tab));
+}
+
+function ingestOnFile(file) {
+  ingestSelectedFile = file || null;
+  const status = document.getElementById('ingestFileStatus');
+  if (!file) { status.textContent = 'no file selected'; return; }
+  const kb = (file.size / 1024).toFixed(1);
+  status.textContent = `${file.name} · ${kb} KB`;
+  /* Auto-fill format from extension if user hasn't chosen otherwise */
+  const ext = file.name.toLowerCase().split('.').pop();
+  const fmt = document.getElementById('ingestFormat');
+  if (ext === 'csv') fmt.value = 'csv';
+  else if (ext === 'json') fmt.value = 'json';
+  /* Auto-fill name if empty */
+  const nm = document.getElementById('ingestName');
+  if (!nm.value) nm.value = file.name.replace(/\.[^.]+$/, '');
+}
+
+function ingestProgress(fraction, label) {
+  const wrap = document.getElementById('ingestProgress');
+  wrap.style.display = fraction === null ? 'none' : 'flex';
+  if (fraction !== null) {
+    document.getElementById('ingestProgressFill').style.width = Math.round(fraction * 100) + '%';
+    document.getElementById('ingestProgressText').textContent = label || '';
+  }
+}
+
+function readFileAsText(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(new Error('file read failed'));
+    r.readAsText(file);
+  });
+}
+
+function readFileAsBytes(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(new Uint8Array(r.result));
+    r.onerror = () => rej(new Error('file read failed'));
+    r.readAsArrayBuffer(file);
+  });
+}
+
+/* Parse the optional "shape" input ("2,3,4") into an int array. Returns
+ * null if the field is empty or not fully numeric. */
+function parseShapeField() {
+  const raw = document.getElementById('ingestShape').value.trim();
+  if (!raw) return null;
+  const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
+  const dims = parts.map(s => parseInt(s, 10));
+  if (dims.some(d => !Number.isFinite(d) || d <= 0)) return null;
+  return dims;
+}
+
+/* One-shot /ingest for datasets that fit in a single 4 MiB body. */
+async function ingestOneShot(body) {
+  const resp = await fetch(ep(CFG.custodian, '/ingest'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status + ': ' + (await resp.text()));
+  return resp.json();
+}
+
+/* Chunked ingest for raw-byte datasets larger than the one-shot threshold.
+ * Uses /ingest/begin, then sequential /ingest/chunk calls at INGEST_CHUNK_BYTES
+ * per chunk, then /ingest/commit. Only runs on raw binary uploads where we
+ * have a Uint8Array ready. */
+async function ingestChunked(name, dtype, features, bytes, shape) {
+  const beginBody = { name, dtype, features };
+  if (shape && shape.length > 0) beginBody.shape = shape;
+  const begin = await fetch(ep(CFG.custodian, '/ingest/begin'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(beginBody),
+  }).then(r => r.json());
+  if (!begin.session) throw new Error('begin failed: ' + JSON.stringify(begin));
+
+  const sid = begin.session;
+  let sent = 0, seq = 0;
+  while (sent < bytes.length) {
+    const end = Math.min(sent + INGEST_CHUNK_BYTES, bytes.length);
+    const slice = bytes.subarray(sent, end);
+    const url = ep(CFG.custodian, `/ingest/chunk?session=${sid}&seq=${seq}`);
+    const r = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: slice,
     });
-    const result = await resp.json();
-    el.textContent = `hash: ${result.hash || '?'} · ${result.n_samples || '?'} samples`;
-    el.style.color = 'var(--green)';
+    if (!r.ok) throw new Error('chunk ' + seq + ' HTTP ' + r.status);
+    const j = await r.json();
+    if (!j.accepted) throw new Error('chunk ' + seq + ' rejected: ' + JSON.stringify(j));
+    seq++;
+    sent = end;
+    ingestProgress(sent / bytes.length, `${seq} chunks · ${(sent/1024).toFixed(0)}/${(bytes.length/1024).toFixed(0)} KB`);
+  }
+  ingestProgress(1, 'committing…');
+  const commit = await fetch(ep(CFG.custodian, '/ingest/commit?session=' + sid), {
+    method: 'POST',
+  }).then(r => r.json());
+  if (!commit.hash) throw new Error('commit failed: ' + JSON.stringify(commit));
+  return commit;
+}
+
+async function ingestData() {
+  const name     = document.getElementById('ingestName').value.trim();
+  const dtype    = document.getElementById('ingestDtype').value;
+  const features = parseInt(document.getElementById('ingestFeatures').value, 10) || 1;
+  const shape    = parseShapeField();
+  const el       = document.getElementById('ingestResult');
+
+  if (!name) { el.textContent = 'Name required'; el.style.color = 'var(--red)'; return; }
+
+  /* Helper to build a request body that carries `shape` only when set.
+   * Server accepts both; precedence is shape over features when both are
+   * present, so sending both is safe but noisy. */
+  const withShape = (body) => shape ? { ...body, shape } : body;
+
+  const activeTab = document.querySelector('#ingestModal .tab.active').dataset.tab;
+  el.style.color = 'var(--text-dim)';
+  el.textContent = 'Ingesting…';
+
+  try {
+    let result;
+
+    if (activeTab === 'text') {
+      const format  = document.getElementById('ingestFormat').value;
+      const dataStr = document.getElementById('ingestData').value.trim();
+      if (!dataStr) { el.textContent = 'Paste some data first'; el.style.color = 'var(--red)'; return; }
+
+      if (format === 'json') {
+        /* Validate client-side to catch obvious mistakes before round-trip */
+        let parsed;
+        try { parsed = JSON.parse(dataStr); }
+        catch(e) { el.textContent = 'Invalid JSON: ' + e.message; el.style.color = 'var(--red)'; return; }
+        if (!Array.isArray(parsed)) { el.textContent = 'JSON must be a flat array of numbers'; el.style.color = 'var(--red)'; return; }
+        result = await ingestOneShot(withShape({ name, format: 'json', dtype, features, data: parsed }));
+      } else {
+        result = await ingestOneShot(withShape({ name, format: 'csv', dtype, features, data: dataStr }));
+      }
+    } else {
+      const file = ingestSelectedFile;
+      if (!file) { el.textContent = 'Pick a file'; el.style.color = 'var(--red)'; return; }
+      const ext = file.name.toLowerCase().split('.').pop();
+
+      if (ext === 'bin' || ext === '' || file.type === 'application/octet-stream') {
+        /* Raw dtype-sized bytes — always use chunked. */
+        const bytes = await readFileAsBytes(file);
+        const elemSize = dtype === 'u8' ? 1 : (dtype === 'f64' ? 8 : 4);
+        if (bytes.length % elemSize !== 0) {
+          el.textContent = `File size ${bytes.length} is not a multiple of ${elemSize} bytes for ${dtype}`;
+          el.style.color = 'var(--red)'; return;
+        }
+        ingestProgress(0, 'uploading…');
+        result = await ingestChunked(name, dtype, features, bytes, shape);
+        ingestProgress(null);
+      } else {
+        /* Text file (.json / .csv). Fit in a single request when small,
+         * otherwise warn: converting text → raw bytes client-side would
+         * duplicate the custodian's parser. */
+        const text = await readFileAsText(file);
+        if (text.length > INGEST_CHUNKED_THRESHOLD) {
+          el.textContent = `Text file ${(text.length/1024).toFixed(0)} KB exceeds one-shot limit. Convert to .bin (raw ${dtype}) for chunked upload.`;
+          el.style.color = 'var(--red)'; return;
+        }
+        const format = ext === 'csv' ? 'csv' : (document.getElementById('ingestFormat').value);
+        if (format === 'json') {
+          let parsed;
+          try { parsed = JSON.parse(text); }
+          catch(e) { el.textContent = 'Invalid JSON in file: ' + e.message; el.style.color = 'var(--red)'; return; }
+          result = await ingestOneShot(withShape({ name, format: 'json', dtype, features, data: parsed }));
+        } else {
+          result = await ingestOneShot(withShape({ name, format: 'csv', dtype, features, data: text }));
+        }
+      }
+    }
+
+    const shape = Array.isArray(result.shape) ? `[${result.shape.join(',')}]` : '?';
+    el.innerHTML = `<span style="color:var(--green)">✓</span> hash: <code>${result.hash || '?'}</code> · ${result.n_samples || '?'} elements · shape ${shape}${result.manifest ? ` · ${result.shards} shards` : ''}`;
     logEvent('custodian', 'ingested ' + name + ' hash=' + (result.hash || '?'));
-    setTimeout(() => { closeModal('ingestModal'); pollCustodian().then(renderSidebar); }, 1500);
+    setTimeout(() => { closeModal('ingestModal'); pollCustodian().then(renderSidebar); }, 1800);
   } catch(e) {
+    ingestProgress(null);
     el.textContent = 'Error: ' + e.message;
     el.style.color = 'var(--red)';
   }
@@ -1774,6 +2195,309 @@ async function deleteWebhook(id) {
   } catch(e) { logEvent('system', 'webhook delete failed: ' + e.message); }
 }
 
+/* ── Emissary advice modal ──────────────────────────────────────────── */
+
+const EMISSARY_HISTORY_KEY  = 'nml_dashboard_emissary_history';
+const EMISSARY_HISTORY_MAX  = 10;
+
+/*
+ * History schema:
+ *   { prompt: string, spec?: string, hash?: string, ts?: number }
+ *
+ * Older builds stored bare strings; the load step migrates them transparently
+ * so users don't lose history when the model changes.
+ */
+function loadPromptHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(EMISSARY_HISTORY_KEY)) || [];
+    return raw.map(x => (typeof x === 'string') ? { prompt: x } : x)
+              .filter(x => x && typeof x.prompt === 'string');
+  } catch(e) { return []; }
+}
+
+function savePromptHistory(list) {
+  try { localStorage.setItem(EMISSARY_HISTORY_KEY, JSON.stringify(list.slice(0, EMISSARY_HISTORY_MAX))); }
+  catch(e) {}
+}
+
+function renderPromptHistory() {
+  const wrap = document.getElementById('emissaryHistory');
+  const list = loadPromptHistory();
+  if (!list.length) { wrap.innerHTML = '<div class="empty">no prior prompts</div>'; return; }
+  const esc = s => String(s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  wrap.innerHTML = list.map((e, i) => {
+    const prompt = esc(e.prompt);
+    let badge = '';
+    if (e.hash) {
+      badge = `<span class="hist-badge" title="architect hash: ${esc(e.hash)}">#${esc(e.hash).substring(0, 10)}</span>`;
+    } else if (e.spec) {
+      const specBrief = esc(e.spec).substring(0, 60);
+      badge = `<span class="hist-badge" title="spec: ${esc(e.spec)}">→ ${specBrief}${e.spec.length > 60 ? '…' : ''}</span>`;
+    }
+    return `<div class="history-item" data-i="${i}" title="${prompt}"><span class="hist-prompt">${prompt}</span>${badge}</div>`;
+  }).join('');
+  wrap.querySelectorAll('.history-item').forEach(el => {
+    el.addEventListener('click', () => {
+      const entry = list[+el.dataset.i];
+      if (!entry) return;
+      document.getElementById('emissaryPrompt').value = entry.prompt || '';
+      document.getElementById('emissaryPrompt').focus();
+    });
+  });
+}
+
+function clearPromptHistory() {
+  savePromptHistory([]);
+  renderPromptHistory();
+}
+
+/* ── Pipeline trace modal ──────────────────────────────────────────────
+ * The most-recent /infer's full trace lives here so the "details" link can
+ * open it. Only one trace at a time — older replies don't surface details. */
+let lastInferTrace = null;
+
+function openTraceModal() {
+  if (!lastInferTrace) return;
+  const t = lastInferTrace;
+  document.getElementById('tracePromptLine').textContent =
+    'Prompt: "' + (t.prompt.length > 120 ? t.prompt.substring(0, 120) + '…' : t.prompt) + '"';
+  /* Initial render uses just the synchronous steps the emissary emitted.
+   * For architect-action requests we then poll downstream agents and
+   * append more steps as they become observable. */
+  renderTraceSteps(t.steps, t.action === 'architect'
+    ? 'polling architect for compile event…' : null);
+  openModal('traceModal');
+  if (t.action === 'architect' && t.queued) {
+    pollArchitectTrace(t).catch(e => {
+      const list = document.getElementById('traceList');
+      list.innerHTML += '<div class="trace-pending" style="color:var(--red)">poll error: '
+        + (e && e.message ? e.message : e) + '</div>';
+    });
+  }
+}
+
+function renderTraceSteps(steps, pendingMsg) {
+  const list = document.getElementById('traceList');
+  const escHtml = s => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  if (!steps.length && !pendingMsg) {
+    list.innerHTML = '<div class="empty">no steps recorded</div>';
+    return;
+  }
+  let html = steps.map(s => {
+    const detail = escHtml(s.detail || '');
+    const raw    = escHtml(s.raw    || '(empty)');
+    const ms     = (typeof s.ms === 'number') ? s.ms + 'ms' : '';
+    return `
+      <div class="trace-step" onclick="toggleTraceStep(this)">
+        <span class="agent">${escHtml(s.agent || '?')}</span>
+        <span class="stage">${escHtml(s.stage || '')}</span>
+        <span class="ms">${ms}</span>
+        <span class="detail">${detail}</span>
+        <span class="chev">▶</span>
+      </div>
+      <div class="trace-raw">${raw}</div>`;
+  }).join('');
+  if (pendingMsg) html += '<div class="trace-pending">' + escHtml(pendingMsg) + '</div>';
+  list.innerHTML = html;
+}
+
+function toggleTraceStep(stepEl) {
+  const raw = stepEl.nextElementSibling;
+  if (raw && raw.classList.contains('trace-raw')) {
+    raw.classList.toggle('shown');
+    stepEl.classList.toggle('expanded');
+  }
+}
+
+/* For architect-action /infer, walk forward in time looking for the
+ * generated NML program (architect /catalog) and the consensus assessment
+ * (oracle /assessments/<phash>). Append steps as they appear. Stops after
+ * ~30 s or when both events have been observed. */
+async function pollArchitectTrace(trace) {
+  const startMs = trace.ts;
+  let extra = [];
+  let phash  = '';
+  let sawCompile = false;
+  let sawAssess  = false;
+  for (let i = 0; i < 15; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    if (!document.getElementById('traceModal').classList.contains('open')) return;
+
+    /* Architect catalog: find an entry whose generated_at is after our
+     * submission AND whose spec text contains a substring of our prompt.
+     * Fuzzy by design — exact match would fail because the LLM rewords
+     * the spec on its way through the architect's own pipeline. */
+    if (!sawCompile) {
+      try {
+        const cat = await safeFetch(ep(CFG.architect, '/catalog'));
+        const list = Array.isArray(cat) ? cat : [];
+        const promptLead = (trace.prompt || '').substring(0, 24).toLowerCase();
+        const hit = list.find(e => {
+          const ts = (e.generated_at || 0) * 1000;
+          if (ts < startMs - 2000) return false;
+          const spec = (e.spec || '').toLowerCase();
+          return promptLead && spec.indexOf(promptLead.substring(0, 12)) >= 0;
+        }) || list.find(e => (e.generated_at || 0) * 1000 >= startMs - 2000);
+        if (hit) {
+          phash = hit.phash || '';
+          extra.push({
+            agent: 'architect', stage: 'compile', ms: 0,
+            detail: `generated NML (${hit.provenance || '?'}${
+              typeof hit.template_id === 'number' && hit.template_id >= 0
+                ? ' #' + hit.template_id : ''
+            }) · validated=${hit.validated ? 'yes' : 'no'}`,
+            raw: 'phash=' + (phash || '?') + '\nspec=' + (hit.spec || ''),
+          });
+          sawCompile = true;
+        }
+      } catch (e) { /* keep polling */ }
+    }
+
+    if (sawCompile && !sawAssess && phash) {
+      try {
+        const assess = await safeFetch(ep(CFG.oracle, '/assessments/' + phash));
+        if (assess && (assess.weighted_mean !== undefined || assess.confidence !== undefined)) {
+          extra.push({
+            agent: 'oracle', stage: 'assess', ms: 0,
+            detail: `weighted=${(assess.weighted_mean ?? 0).toFixed(3)} `
+                  + `confidence=${(assess.confidence ?? 0).toFixed(2)} `
+                  + `votes=${assess.votes ?? assess.count ?? 0}`,
+            raw: JSON.stringify(assess, null, 2),
+          });
+          sawAssess = true;
+        }
+      } catch (e) { /* keep polling */ }
+    }
+
+    const pendingMsg = (sawCompile && sawAssess)
+      ? null
+      : sawCompile
+        ? 'waiting for oracle assessment…'
+        : 'waiting for architect compile…';
+    renderTraceSteps(trace.steps.concat(extra), pendingMsg);
+
+    if (sawCompile && sawAssess) return;
+  }
+  renderTraceSteps(trace.steps.concat(extra),
+    '(no further events observed in 30s — workers may not have executed yet)');
+}
+
+function openEmissaryModal() {
+  document.getElementById('emissaryResult').textContent = '';
+  renderPromptHistory();
+  openModal('emissaryModal');
+  setTimeout(() => document.getElementById('emissaryPrompt').focus(), 50);
+}
+
+async function submitEmissary() {
+  const prompt = document.getElementById('emissaryPrompt').value.trim();
+  const el     = document.getElementById('emissaryResult');
+  if (!prompt) { el.textContent = 'Prompt required'; el.style.color = 'var(--red)'; return; }
+  el.textContent = 'Classifying intent…';
+  el.style.color = 'var(--text-dim)';
+
+  /* Save the prompt up-front so users can recover it even if the pipeline
+   * errors mid-flight. We'll update this same entry with spec/hash on
+   * success below. */
+  let hist = loadPromptHistory().filter(e => e.prompt !== prompt);
+  const entry = { prompt, ts: Date.now() };
+  hist.unshift(entry);
+  savePromptHistory(hist);
+
+  const esc = s => String(s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (CFG.emissaryKey) headers['Authorization'] = 'Bearer ' + CFG.emissaryKey;
+    const resp = await fetch(ep(CFG.emissary, '/infer'), {
+      method: 'POST', headers, body: JSON.stringify({ prompt }),
+    });
+    const data = await resp.json();
+    if (!data.ok) {
+      el.textContent = data.error || 'pipeline returned no result';
+      el.style.color = 'var(--red)';
+      return;
+    }
+
+    /* The emissary now routes to one of three actions. Render each shape
+     * separately so the dashboard reflects which path was taken. */
+    const action = data.action || 'architect';
+    entry.action = action;
+
+    const toolTag  = data.tool ? `<span class="badge-tool" title="Tool chosen by the LLM">${esc(data.tool)}</span> ` : '';
+    const fbBadge  = data.fallback ? '<span class="badge-fallback" title="LLM picked an unknown tool or the handler failed; fell back to direct chat">fallback</span> ' : '';
+    const rwBadge  = data.rewritten ? '<span class="badge-rewrite" title="Re-voiced by emissary personality">rewritten</span> ' : '';
+
+    /* Stash the most recent /infer trace so the "details" link can render
+     * it on click. We deliberately keep only the latest trace — saving
+     * full LLM raw text in localStorage for every history entry would
+     * bloat fast. */
+    lastInferTrace = {
+      prompt,
+      action,
+      tool:   data.tool || '?',
+      answer: data.answer || data.spec || '',
+      spec:   data.spec || '',
+      hash:   data.hash || data.program_hash || data.architect_hash || data.phash || '',
+      steps:  Array.isArray(data.steps) ? data.steps : [],
+      queued: !!data.queued,
+      ts:     Date.now(),
+    };
+    const detailsLink =
+      `<span class="trace-link" onclick="openTraceModal()" title="Show pipeline trace">details ▸</span>`;
+
+    if (action === 'oracle') {
+      entry.answer = data.answer;
+      el.innerHTML =
+        `<span class="badge-oracle">oracle</span> ` +
+        toolTag + fbBadge + rwBadge +
+        `${esc(data.answer || '(no answer)')}` + detailsLink;
+      logEvent('emissary', `/infer tool=${data.tool||'?'} action=oracle rewritten=${!!data.rewritten}`);
+    } else if (action === 'chat') {
+      entry.answer = data.answer;
+      el.innerHTML =
+        `<span class="badge-chat">chat</span> ` +
+        toolTag + fbBadge +
+        `${esc(data.answer || '(no answer)')}` + detailsLink;
+      logEvent('emissary', `/infer tool=${data.tool||'?'} action=chat fallback=${!!data.fallback}`);
+    } else {
+      /* architect: capture spec/hash for the history badge the same way as
+       * the old single-path flow. */
+      if (data.spec) entry.spec = data.spec;
+      const h = data.hash || data.program_hash || data.architect_hash || data.phash;
+      if (h) entry.hash = h;
+
+      const specTxt = data.spec
+        ? esc(data.spec.length > 100 ? data.spec.substring(0, 100) + '…' : data.spec)
+        : '(none)';
+      const hashTxt = entry.hash
+        ? ` · hash: <code>${esc(entry.hash.substring(0, 12))}</code>`
+        : '';
+      el.innerHTML = data.queued
+        ? `<span class="badge-architect">architect</span> ` +
+          toolTag + fbBadge +
+          `<span style="color:var(--green)">✓</span> queued · spec: <code>${specTxt}</code>${hashTxt}` + detailsLink
+        : `<span class="badge-architect">architect</span> ` +
+          toolTag + fbBadge +
+          `<span style="color:var(--yellow)">•</span> reasoning captured` +
+          `${data.reasoning ? '' : ' (no code model)'}` + detailsLink;
+      logEvent('emissary',
+        `/infer tool=${data.tool||'?'} action=architect queued=${data.queued}` +
+        `${entry.hash ? ' hash=' + entry.hash.substring(0, 12) : ''}`);
+      if (data.queued) setTimeout(() => pollArchitect().then(renderSidebar), 2000);
+    }
+
+    hist = loadPromptHistory().filter(e => e.prompt !== prompt);
+    hist.unshift(entry);
+    savePromptHistory(hist);
+    renderPromptHistory();
+  } catch(e) {
+    el.textContent = 'Error: ' + e.message;
+    el.style.color = 'var(--red)';
+  }
+}
+
 /* ════════════════════════════════════════
    MODAL HELPERS
    ════════════════════════════════════════ */
@@ -1785,6 +2509,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     closeModal('submitModal');
     closeModal('ingestModal');
+    closeModal('emissaryModal');
+    closeModal('traceModal');
     closeFocus();
     return;
   }
@@ -1832,12 +2558,41 @@ function scrollAgentIntoView(idx) {
 Object.assign(window, {
   reconnect, toggleTheme, cycleFont, closeFocus, closeModal,
   submitProgram, ingestData, generateProgram, openModal,
+  openSubmitModal, openIngestModal, openEmissaryModal,
+  switchIngestTab, loadTemplate, updateNmlStats,
+  updateIngestHint, insertIngestExample,
+  submitEmissary, clearPromptHistory,
+  openTraceModal, toggleTraceStep,
   selectAgent, showAssessDetail, approveItem,
   issueCred, revokeCred, requestCred,
   registerWebhook, deleteWebhook,
   submitInfer,
   toggleDrawer, onFilterName, onFilterRole,
 });
+
+/* ── Ingest modal: drop zone + file picker wiring ───────────────────── */
+(function wireIngestDropzone() {
+  const dz   = document.getElementById('ingestDrop');
+  const file = document.getElementById('ingestFile');
+  if (!dz || !file) return;
+
+  file.addEventListener('change', () => ingestOnFile(file.files && file.files[0]));
+
+  ['dragenter', 'dragover'].forEach(evt =>
+    dz.addEventListener(evt, e => {
+      e.preventDefault(); e.stopPropagation();
+      dz.classList.add('dragover');
+    }));
+  ['dragleave', 'drop'].forEach(evt =>
+    dz.addEventListener(evt, e => {
+      e.preventDefault(); e.stopPropagation();
+      dz.classList.remove('dragover');
+    }));
+  dz.addEventListener('drop', e => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) ingestOnFile(f);
+  });
+})();
 
 /* ════════════════════════════════════════
    THREE.JS — GPU-ACCELERATED VISUALIZATION
